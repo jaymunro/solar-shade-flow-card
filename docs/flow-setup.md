@@ -52,7 +52,7 @@ Powerwall still controls charging and export. Self-Powered mode is a useful refe
 
 ### Optional template sensor
 
-This example assumes all three inputs already report **watts**, solar generation and house demand are positive, and battery charging is negative. Replace the example entity IDs. Multiply a kW input by 1,000 before doing the calculation, and flip the sign of the battery input if charging is positive on your system. Use comparable measurements from the same system. If meters disagree for brief periods, compare their update times and use the measured bus when the estimates are misleading.
+This example assumes all three inputs already report **watts**, solar generation and house demand are positive, and battery charging is negative. Replace the example entity IDs. For each input that reports kW, change its `| float(0) %}` to `| float(0) * 1000 %}`. If your battery reports charging as positive, change `[-battery, 0]` to `[battery, 0]`. Use comparable measurements from the same system. If meters disagree for brief periods, compare their update times and use the measured bus when the estimates are misleading.
 
 Add the sensor to your Home Assistant YAML configuration. If you already have a `template:` key, add the sensor to that list. The availability check treats missing inputs as unavailable rather than showing a zero estimate. [Home Assistant Template integration](https://www.home-assistant.io/integrations/template/)
 
