@@ -90,7 +90,11 @@ The card normally uses the entities assigned to Solar array objects. In the code
 
 ## Shadow model
 
-The card projects shadows onto a flat plane. Roof pitch, multiple roof faces, and pylons are future work. The card uses existing entities, and configuration is saved as dashboard card data. It does not write to devices or create helpers.
+Cards project shadows onto a flat plane until you add a roof section. In the visual editor, choose **Set up roof shape**, then **Add roof section** and click two opposite corners. For an angled roof, choose **Draw a rotated section**, click the two ends of one edge, then click the opposite edge.
+
+Choose **Flat**, **Single slope**, **Gable**, or **Hip**, and pick a pitch. For a gable, choose the ridge direction. For a single slope, choose the high edge. The highlighted edge in the preview helps orient these choices. Add adjoining sections to approximate a complex roof. Use **Exact measurements** to enter a measured pitch or an eave height relative to the lowest section. Reuse the card’s image scale and north direction.
+
+The time and cloudiness previews also work with roof faces. Chimneys and flues use the roof height at their centres, and shadows are projected separately across each mapped face. Unmapped areas retain the flat projection. Roof sections are rectangular footprints, so approximate irregular outlines with several sections. The card uses existing entities, and configuration is saved as dashboard card data. It does not write to devices or create helpers.
 
 ## Report an issue
 
