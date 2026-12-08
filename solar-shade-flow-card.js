@@ -3,6 +3,15 @@ const kinds = {
   solar: 'Solar array', battery: 'Battery', grid: 'Grid', house: 'House',
   load: 'Load', chimney: 'Chimney', flue: 'Metal flue',
 };
+const kindDescriptions = {
+  solar: 'A group of panels on the roof linked to a solar production reading.',
+  battery: 'A home battery with charge or discharge power and an optional charge level.',
+  grid: 'The grid connection, linked to your import and export power reading.',
+  house: 'Your whole-home power reading.',
+  load: 'A separately measured device, such as an EV charger or heat pump.',
+  chimney: 'A square chimney or other obstruction that casts a shadow.',
+  flue: 'A round pipe that casts a shadow, with an optional rain cap.',
+};
 const colors = {
   solar: '#f5cf75', battery: '#8de2b8', grid: '#8acafa', house: '#f1f6fc',
   load: '#c5b2f8', chimney: '#c2b3a2', flue: '#c2b3a2',
@@ -658,6 +667,7 @@ class SolarShadeFlowEditor extends HTMLElement {
       .toolbar,.photo-actions,.flow-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
       .toolbar{margin:10px 0}
       .toolbar select{min-width:135px;flex:1}
+      .toolbar .hint{flex-basis:100%}
       .hint{margin:0;color:var(--secondary-text-color,#c3d1d5);font-size:13px}
       .error{color:var(--error-color,#ff9c9e)}
       .shadow-preview{margin-block-start:0}
@@ -685,8 +695,9 @@ class SolarShadeFlowEditor extends HTMLElement {
       ${calibration ? `<p class="scene-prompt" role="status">${scalePrompt}</p>` : ''}
     </div>
     <div class="toolbar">
-      <select data-control="kind" aria-label="Object type">${Object.entries(kinds).map(([kind, title]) => option(kind, title)).join('')}</select>
+      <select data-control="kind" aria-label="Object type" aria-describedby="object-kind-help">${Object.entries(kinds).map(([kind, title]) => option(kind, title)).join('')}</select>
       <button data-action="object">Add object</button><button data-action="flow"${nodes.length < 2 || draft ? ' disabled' : ''}>Add flow</button>
+      <p class="hint" id="object-kind-help" aria-live="polite">${kindDescriptions.solar}</p>
     </div>
     ${draft ? `<fieldset><legend>Connect a flow</legend>
       <p class="wide hint" role="status">${escape(instruction)} Click an object on the image or use the lists below.</p>
@@ -752,6 +763,11 @@ class SolarShadeFlowEditor extends HTMLElement {
     });
     this.shadowRoot.querySelectorAll('button[data-action]').forEach(button =>
       button.addEventListener('click', () => this.act(button.dataset.action)));
+    const kindSelect = this.shadowRoot.querySelector('[data-control="kind"]');
+    const kindHelp = this.shadowRoot.querySelector('#object-kind-help');
+    kindSelect.addEventListener('change', () => {
+      kindHelp.textContent = kindDescriptions[kindSelect.value] ?? '';
+    });
     this.shadowRoot.querySelectorAll('input[data-key],select[data-key]').forEach(field =>
       field.addEventListener('change', () => this.change(field, active)));
     this.shadowRoot.querySelectorAll('.entity-choice').forEach(container => {
