@@ -193,6 +193,7 @@ class SolarShadeFlowCard extends HTMLElement {
       .flow-pulse[data-active]{opacity:.86}
       .label{font-size:16px;fill:#eef6fa;font-weight:600}
       .reading{font-size:20px;fill:white;font-weight:700;font-variant-numeric:tabular-nums}
+      .reading[data-multiple]{font-size:16px}
       @media(prefers-reduced-motion:reduce){.flow-pulse{display:none}}
     </style><ha-card><svg viewBox="0 0 ${width} ${height}" aria-label="Home energy flow diagram" role="img">
       <defs>
@@ -260,6 +261,7 @@ class SolarShadeFlowCard extends HTMLElement {
       const format = reading => this._hass?.formatEntityState?.(reading) ??
         `${reading.state} ${reading.attributes?.unit_of_measurement ?? ''}`.trim();
       node.textContent = [state, extra].filter(Boolean).map(format).join(' · ') || '—';
+      node.toggleAttribute('data-multiple', Boolean(state && extra));
     });
     this.config.flows.forEach((flow, index) => {
       const animation = this.animations[index];
