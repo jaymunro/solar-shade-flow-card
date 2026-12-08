@@ -46,7 +46,7 @@ Under **Background scale and orientation**, set the real width shown and the dir
 
 Uploading a photo fills in its aspect ratio. If you know a shorter distance in the photo, choose **Calibrate from two points**, click its endpoints, enter the distance in metres and apply it. The card works out the full image width and height using the image proportions. Use a top-down image for best results.
 
-After setting the scale, the editor shows object positions and solar array width and height in metres. Positions measure from the image edges to the object's centre. Items stay anchored to the same spot on the image if you recalibrate the scale.
+After setting the scale, the editor shows object positions and solar array dimensions in metres or feet. **Length units** follows Home Assistant by default and can be overridden for each card. Imperial mode uses feet for positions and calibration, and inches for chimney widths and small flue dimensions. Positions measure from the image edges to the object's centre. The layout stays anchored when you switch units or recalibrate.
 
 Drag a solar badge to place it on or beside its array. Connected flow lines follow the badge and keep any manual bends. Drag the panel area to move the array and badge together. Use **Centre badge on array** to reset the badge position. Badges widen and wrap to fit longer names.
 
@@ -55,6 +55,8 @@ Click empty space to clear the current selection. Arrow keys move a focused obje
 Click or tap a flow line to select it in the editor, or focus it and press Enter. To route it along the grid, turn on **Horizontal and vertical only**. Both routing modes use rounded bends.
 
 A flow reads its selected power sensor in W, kW or MW. Its sign sets direction and its magnitude controls pulse speed. Use **Reverse positive direction** if your sensor uses the opposite sign convention. Load and device readings are display-only.
+
+Select a flow to change its colour and line pattern, add a glow, or turn off animation. A solid line stays continuous while a moving highlight shows direction. Badge readings use kW from 1,000 W in either direction, and W for smaller readings.
 
 Search by Home Assistant display name or entity ID if the entity list is long. Object readings default to power. The battery charge field defaults to battery sensors and unclassified percentage readings with a battery or charge-related name. Clear the field's filter to see other sensors, numbers and input numbers. Flow choices show only entities with power units of W, kW or MW. Each picker shows up to 30 matches plus the current selection.
 

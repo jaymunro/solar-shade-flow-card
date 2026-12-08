@@ -16,14 +16,26 @@ const radians = degrees => degrees * Math.PI / 180;
 const degrees = value => value * 180 / Math.PI;
 const id = () => crypto.randomUUID();
 const labels = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+const powerLabels = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const imageAspect = config => clamp(Number(config.aspect) || defaults.aspect, 0.5, 5);
 const layoutFields = new Set(['x', 'y', 'size_x', 'size_y']);
+const feetInMetres = 0.3048;
+const inchesInMetres = 0.0254;
 const metresAcross = (config, key) => Number(config.width_m) /
   (key === 'y' || key === 'size_y' ? imageAspect(config) : 1);
 const northAngle = config => ((Number(config.north) || 0) % 360 + 360) % 360 || 0;
 const photoTypes = ['image/jpeg', 'image/png', 'image/gif'];
 const photoAccept = photoTypes.join(',');
 const powerUnits = new Map([['W', 1], ['kW', 1000], ['MW', 1e6]]);
+const defaultFlowColor = '#a8ddef';
+const flowPatterns = {
+  default: { label: 'Default (short dashes)', dash: '7 23', period: 30 },
+  dotted: { label: 'Dotted', dash: '1 14', period: 15 },
+  dashed: { label: 'Dashed', dash: '15 15', period: 30 },
+  solid: { label: 'Solid', dash: '10 30', period: 40 },
+};
+const flowPattern = flow => Object.hasOwn(flowPatterns, flow.pattern) ? flow.pattern : 'default';
+const flowColor = flow => /^#[0-9a-f]{6}$/i.test(flow.color) ? flow.color : defaultFlowColor;
 const entityPageSize = 30;
 const arrayRect = (object, sceneHeight) =>
   `x="${object.x * 10 - object.size_x * 5}" y="${(object.y - object.size_y / 2) * sceneHeight / 100}"
@@ -106,6 +118,23 @@ function powerInWatts(state) {
   if (!multiplier || !state.state?.trim()) return null;
   const watts = Number(state.state) * multiplier;
   return Number.isFinite(watts) ? watts : null;
+}
+
+function formatPower(watts) {
+  return Math.abs(watts) >= 1000 ? `${powerLabels.format(watts / 1000)} kW` : `${powerLabels.format(watts)} W`;
+}
+
+function flowMarkup(path, flow, index) {
+  if (!path) return '';
+  const pattern = flowPattern(flow);
+  const color = flowColor(flow);
+  const customColor = flow.color === color;
+  return `<g class="flow" data-flow-track="${index}" data-pattern="${pattern}"
+    ${flow.animate === false ? 'data-stationary' : ''}
+    style="--flow-color:${color};--flow-base-color:${customColor ? color : '#91a9b8'};--flow-dashes:${flowPatterns[pattern].dash}">
+    ${flow.glow === true ? `<path class="flow-glow flow-glow-wide" d="${path}"/><path class="flow-glow" d="${path}"/>` : ''}
+    <path class="flow-base" d="${path}"/><path class="flow-pulse" data-flow="${index}" d="${path}"/>
+  </g>`;
 }
 
 function shadowMarkup(object, config, sun, height) {
@@ -216,10 +245,19 @@ class SolarShadeFlowCard extends HTMLElement {
     super();
     this.attachShadow({ mode: 'open' });
     this.animations = [];
+    this.motionPreference = matchMedia('(prefers-reduced-motion: reduce)');
+    this.motionChanged = () => this.updateReadings();
   }
 
-  connectedCallback() { this.paint(); }
-  disconnectedCallback() { for (const animation of this.animations) animation?.cancel(); }
+  connectedCallback() {
+    this.motionPreference.addEventListener?.('change', this.motionChanged);
+    this.paint();
+  }
+
+  disconnectedCallback() {
+    this.motionPreference.removeEventListener?.('change', this.motionChanged);
+    for (const animation of this.animations) animation?.cancel();
+  }
 
   setConfig(config) {
     this.config = { ...defaults, ...config };
@@ -251,13 +289,22 @@ class SolarShadeFlowCard extends HTMLElement {
         width:clamp(34px,8%,54px);pointer-events:none}
       .north-indicator text{font-size:10px;font-weight:700;fill:#eef6fa}
       text{font-family:system-ui,sans-serif;text-anchor:middle;pointer-events:none}
-      .flow-base{fill:none;stroke:#91a9b855;stroke-width:5;stroke-linecap:round;stroke-linejoin:round}
-      .flow-pulse{fill:none;stroke:#a8ddef;stroke-width:4;stroke-dasharray:7 23;stroke-linecap:round;opacity:0}
-      .flow-pulse[data-active]{opacity:.86}
+      .flow path{fill:none;stroke-linecap:round;stroke-linejoin:round}
+      .flow-base{stroke:var(--flow-base-color);stroke-width:5;stroke-opacity:.3333}
+      .flow[data-pattern="dotted"] .flow-base,.flow[data-pattern="dashed"] .flow-base{stroke-dasharray:var(--flow-dashes)}
+      .flow-pulse{stroke:var(--flow-color);stroke-width:4;stroke-dasharray:var(--flow-dashes);opacity:0}
+      .flow[data-active] .flow-pulse{opacity:.86}
+      .flow[data-pattern="solid"][data-active] .flow-base{stroke:var(--flow-color);stroke-opacity:.86}
+      .flow[data-pattern="solid"] .flow-pulse{stroke:white;stroke-width:2.5}
+      .flow[data-stationary][data-pattern="solid"] .flow-pulse{display:none}
+      .flow-glow{stroke:var(--flow-color);stroke-width:9;opacity:0}
+      .flow-glow-wide{stroke-width:14}
+      .flow[data-active] .flow-glow{opacity:.16}
+      .flow[data-active] .flow-glow-wide{opacity:.07}
       .label{font-size:16px;fill:#eef6fa;font-weight:600}
       .reading{font-size:20px;fill:white;font-weight:700;font-variant-numeric:tabular-nums}
       .reading[data-multiple]{font-size:16px}
-      @media(prefers-reduced-motion:reduce){.flow-pulse{display:none}}
+      @media(prefers-reduced-motion:reduce){.flow[data-pattern="solid"] .flow-pulse{display:none}}
     </style><ha-card><svg viewBox="0 0 ${width} ${height}" aria-label="Home energy flow diagram" role="img">
       <defs>
         <pattern id="grid" width="30" height="30" patternUnits="userSpaceOnUse"><path d="M30 0H0V30" fill="none" stroke="#a5bdc71f"/></pattern>
@@ -270,7 +317,7 @@ class SolarShadeFlowCard extends HTMLElement {
         `<rect ${arrayRect(object, height)}
           fill="#264955aa" stroke="#a4cfdd" stroke-width="2"/>`).join('')}
       <g id="shadows" fill="#10233c" opacity=".53" filter="url(#shade-blur)"></g>
-      ${paths.map((path, index) => path ? `<path class="flow-base" d="${path}"/><path class="flow-pulse" data-flow="${index}" d="${path}"/>` : '').join('')}
+      ${paths.map((path, index) => flowMarkup(path, this.config.flows[index], index)).join('')}
       ${this.config.objects.map((object, index) => {
         const color = colors[object.kind] || colors.house;
         const position = `translate(${object.x * 10} ${object.y * height / 100})`;
@@ -297,10 +344,12 @@ class SolarShadeFlowCard extends HTMLElement {
     const blur = this.shadowRoot.querySelector('#shade-blur');
     Object.entries({ x: -30, y: -30, width: width + 60, height: height + 60 })
       .forEach(([key, value]) => blur.setAttribute(key, value));
-    this.animations = this.config.flows.map((_, index) => {
+    this.flowTracks = [...this.shadowRoot.querySelectorAll('[data-flow-track]')];
+    this.animations = this.config.flows.map((flow, index) => {
       const path = this.shadowRoot.querySelector(`[data-flow="${index}"]`);
-      if (!path) return null;
-      const animation = path.animate([{ strokeDashoffset: 0 }, { strokeDashoffset: -30 }],
+      if (!path?.animate || flow.animate === false) return null;
+      const period = flowPatterns[flowPattern(flow)].period;
+      const animation = path.animate([{ strokeDashoffset: 0 }, { strokeDashoffset: -period }],
         { duration: 1000, iterations: Infinity });
       animation.pause();
       return animation;
@@ -327,7 +376,9 @@ class SolarShadeFlowCard extends HTMLElement {
       const extra = states[object.secondary_entity];
       const format = reading => this._hass?.formatEntityState?.(reading) ??
         `${reading.state} ${reading.attributes?.unit_of_measurement ?? ''}`.trim();
-      const reading = [state, extra].filter(Boolean).map(format).join(' · ') || '—';
+      const watts = powerInWatts(state);
+      const primary = watts === null ? state && format(state) : formatPower(watts);
+      const reading = [primary, extra && format(extra)].filter(Boolean).join(' · ') || '—';
       const multiple = Boolean(state && extra);
       if (node.textContent === reading && node.hasAttribute('data-multiple') === multiple) return;
       node.textContent = reading;
@@ -341,14 +392,19 @@ class SolarShadeFlowCard extends HTMLElement {
         node.removeAttribute('lengthAdjust');
       }
     });
-    this.config.flows.forEach((flow, index) => {
-      const animation = this.animations[index];
-      if (!animation) return;
+    this.flowTracks.forEach(track => {
+      const index = Number(track.dataset.flowTrack);
+      const flow = this.config.flows[index];
       const watts = powerInWatts(states[flow.entity]);
       const active = watts !== null && Math.abs(watts) >= 1;
-      animation.effect.target.toggleAttribute('data-active', active);
-      if (!active || matchMedia('(prefers-reduced-motion: reduce)').matches) {
-        animation.pause();
+      track.toggleAttribute('data-active', active);
+      if (active) track.setAttribute('aria-label', formatPower(watts));
+      else track.removeAttribute('aria-label');
+      const animation = this.animations[index];
+      if (!animation) return;
+      if (!active || this.motionPreference.matches) {
+        if (animation.playState !== 'paused') animation.pause();
+        if (this.motionPreference.matches) animation.currentTime = 0;
         return;
       }
       const direction = (watts < 0) !== Boolean(flow.reverse) ? 'reverse' : 'normal';
@@ -360,7 +416,6 @@ class SolarShadeFlowCard extends HTMLElement {
       const rate = clamp(Math.abs(watts) / 900, 0.12, 8);
       if (animation.playbackRate !== rate) animation.updatePlaybackRate(rate);
       if (animation.playState !== 'running') animation.play();
-      animation.effect.target.setAttribute('aria-label', `${labels.format(watts)} W`);
     });
   }
 }
@@ -369,6 +424,7 @@ const option = (value, title, selected) =>
   `<option value="${escape(value)}"${value === selected ? ' selected' : ''}>${escape(title)}</option>`;
 const input = (label, name, value, type = 'text', extra = '') =>
   `<label>${escape(label)}<input data-key="${name}" type="${type}" value="${escape(value)}" ${extra}></label>`;
+const numberInUnit = (metres, factor) => Number((metres / factor).toFixed(4));
 
 function matchesEntityField(key, attributes, kind, filtered) {
   const { device_class: deviceClass, unit_of_measurement: unit, friendly_name: name } = attributes ?? {};
@@ -432,13 +488,21 @@ class SolarShadeFlowEditor extends HTMLElement {
 
   set hass(hass) {
     const firstStates = !this._hass?.states && hass?.states;
+    const previousUnits = this.usesImperialLengths();
     this._hass = hass;
-    if (firstStates && this.config) {
+    if (this.config && (firstStates || previousUnits !== this.usesImperialLengths())) {
+      if (previousUnits !== this.usesImperialLengths()) this.scaleStatus = '';
       this.render();
       return;
     }
     const preview = this.shadowRoot.querySelector(cardType);
     if (preview) preview.hass = hass;
+  }
+
+  usesImperialLengths() {
+    const preference = this.config?.length_units;
+    if (preference === 'imperial' || preference === 'metric') return preference === 'imperial';
+    return this._hass?.config?.unit_system?.length === 'mi';
   }
 
   render() {
@@ -481,30 +545,43 @@ class SolarShadeFlowEditor extends HTMLElement {
       ${nodeOptions(activeFlow[key], activeFlow[key === 'from' ? 'to' : 'from'])}</select></label>`;
     const flowName = flow => 'Flow · ' + [flow.from, flow.to]
       .map(key => nodes.find(node => node.id === key)?.label ?? '?').join(' → ');
-    const metreInput = (label, key, minimum = 0) => {
-      const length = metresAcross(config, key);
-      const metres = Math.min(length, Number((activeObject[key] * length / 100).toFixed(2)));
-      return input(label, key, config.scale_calibrated ? metres : '', 'number',
-        `min="${minimum}" max="${length}" step="any"${config.scale_calibrated ? '' : ' disabled placeholder="Set image scale"'}`);
+    const imperial = this.usesImperialLengths();
+    const unit = imperial ? 'ft' : 'm';
+    const factor = imperial ? feetInMetres : 1;
+    const formatLength = metres => `${labels.format(metres / factor)} ${unit}`;
+    const lengthInput = (label, key, metres, minimum, maximum, { small = false, disabled = false } = {}) => {
+      const displayFactor = imperial && small ? inchesInMetres : factor;
+      const displayUnit = imperial && small ? 'in' : unit;
+      const min = numberInUnit(minimum, displayFactor);
+      const max = numberInUnit(maximum, displayFactor);
+      const value = disabled || metres == null ? '' : Math.min(max, numberInUnit(metres, displayFactor));
+      return input(`${label} (${displayUnit})`, key, value, 'number',
+        `min="${min}" max="${max}" step="any" data-length-factor="${displayFactor}"
+        ${disabled ? 'disabled placeholder="Set image scale"' : ''}`);
     };
-    const distance = 'min=".05" max="30" step=".05"';
+    const layoutInput = (label, key, minimum = 0) => {
+      const extent = metresAcross(config, key);
+      return lengthInput(label, key, activeObject[key] * extent / 100, minimum, extent,
+        { disabled: !config.scale_calibrated });
+    };
     const fields = activeObject ? [
       input('Name', 'label', activeObject.label),
-      metreInput('Left (m)', 'x'),
-      metreInput('Top (m)', 'y'),
+      layoutInput('Left', 'x'),
+      layoutInput('Top', 'y'),
       ...(shadeObject(activeObject.kind) ? [
-        input('Total height (m)', 'height_m', activeObject.height_m, 'number', distance),
-        input(activeObject.kind === 'chimney' ? 'Width (m)' : 'Shaft diameter (m)', 'diameter_m', activeObject.diameter_m, 'number', distance),
+        lengthInput('Total height', 'height_m', activeObject.height_m, .05, 30),
+        lengthInput(activeObject.kind === 'chimney' ? 'Width' : 'Shaft diameter',
+          'diameter_m', activeObject.diameter_m, .05, 30, { small: true }),
         ...(activeObject.kind === 'flue' ? [
-          input('Cap diameter (m)', 'cap_diameter_m', activeObject.cap_diameter_m, 'number', 'min="0" max="30" step=".05"'),
-          input('Cap height (m)', 'cap_height_m', activeObject.cap_height_m, 'number', 'min="0" max="30" step=".05"'),
+          lengthInput('Cap diameter', 'cap_diameter_m', activeObject.cap_diameter_m, 0, 30, { small: true }),
+          lengthInput('Cap height', 'cap_height_m', activeObject.cap_height_m, 0, 30, { small: true }),
         ] : []),
       ] : [
         entity('Reading entity', 'entity', activeObject.entity, 'power'),
         ...(activeObject.kind === 'battery' ? [entity('Charge level entity', 'secondary_entity', activeObject.secondary_entity, 'charge')] : []),
         ...(activeObject.kind === 'solar' ? [
-          metreInput('Array width (m)', 'size_x', .01),
-          metreInput('Array height (m)', 'size_y', .01),
+          layoutInput('Array width', 'size_x', .01),
+          layoutInput('Array height', 'size_y', .01),
         ] : []),
       ]),
     ].join('') : activeFlow ? `
@@ -514,6 +591,14 @@ class SolarShadeFlowEditor extends HTMLElement {
         <label class="check"><input data-key="orthogonal" type="checkbox"${activeFlow.orthogonal ? ' checked' : ''}>Horizontal and vertical only</label>
         <label class="check"><input data-key="reverse" type="checkbox"${activeFlow.reverse ? ' checked' : ''}>Reverse positive direction</label>
       </div>
+      <div class="wide flow-fields">
+        ${input('Line colour', 'color', flowColor(activeFlow), 'color')}
+        <label>Line pattern<select data-key="pattern">${Object.entries(flowPatterns)
+          .map(([key, style]) => option(key, style.label, flowPattern(activeFlow))).join('')}</select></label>
+        <label class="check"><input data-key="animate" type="checkbox"${activeFlow.animate === false ? '' : ' checked'}>Animate flow</label>
+        <label class="check"><input data-key="glow" type="checkbox"${activeFlow.glow === true ? ' checked' : ''}>Show glow</label>
+        <button data-action="reset-flow-color"${activeFlow.color ? '' : ' disabled'}>Reset line colour</button>
+      </div>
       <div class="wide flow-actions">
         <button data-action="bend">Add bend</button>
         <button data-action="unbend"${activeFlow.bends?.length ? '' : ' disabled'}>Remove last bend</button>
@@ -521,7 +606,7 @@ class SolarShadeFlowEditor extends HTMLElement {
       </div>` : '';
     const positionHint = activeObject ? `<p class="wide hint">${config.scale_calibrated
       ? 'Left and top measure from the image edges to the centre of the object.'
-      : 'Set the image scale to edit positions and sizes in metres. You can still drag objects on the image.'}</p>` : '';
+      : `Set the image scale to edit positions and sizes in ${imperial ? 'feet' : 'metres'}. You can still drag objects on the image.`}</p>` : '';
     const badgeControls = activeObject?.kind === 'solar' ? `<p class="wide hint">Drag the badge to place it on or beside the array.</p>
       <button class="wide" data-action="center-badge"${activeObject.badge_offset ? '' : ' disabled'}>Centre badge on array</button>` : '';
     const choices = [...config.objects.map(object => [object.id, object.label || kinds[object.kind]]),
@@ -624,11 +709,15 @@ class SolarShadeFlowEditor extends HTMLElement {
     </fieldset>
     <fieldset><legend>Background scale and orientation</legend>
       ${input('Image aspect ratio', 'aspect', Number(imageAspect(config).toFixed(3)), 'number', 'min=".5" max="5" step="any"')}
-      ${input('Real width (m)', 'width_m', config.scale_calibrated ? Number(Number(config.width_m).toFixed(2)) : '', 'number', 'min="1" max="2000" step="any"')}
+      ${lengthInput('Real width', 'width_m', config.scale_calibrated ? Number(config.width_m) : null, 1, 2000)}
       ${input('North direction (°)', 'north', northAngle(config), 'number', 'min="0" max="359" step="1"')}
+      <label>Length units<select data-key="length_units">
+        ${option('auto', 'Home Assistant default', config.length_units ?? 'auto')}
+        ${option('metric', 'Metric (metres)', config.length_units)}
+        ${option('imperial', 'Imperial (feet and inches)', config.length_units)}</select></label>
       <label class="check wide"><input data-key="show_north" type="checkbox"${config.show_north ? ' checked' : ''}>Show north indicator on the card</label>
       <p class="wide hint">${config.scale_calibrated
-        ? `The image covers ${labels.format(config.width_m)} m wide by ${labels.format(config.width_m / imageAspect(config))} m high.`
+        ? `The image covers ${formatLength(config.width_m)} wide by ${formatLength(config.width_m / imageAspect(config))} high.`
         : 'Enter the real width or use two points to set the scale.'}
         Uploading a photo sets its aspect ratio.</p>
       <p class="wide hint">Measure north clockwise from the top of the photo. Use 0° for north at the top, or 90° for north at the right.</p>
@@ -637,8 +726,8 @@ class SolarShadeFlowEditor extends HTMLElement {
           <button data-action="cancel-scale">Cancel</button>` :
           `<button data-action="measure-scale">Calibrate from two points</button>`}
       </div>
-      ${pointCount === 2 ? `<label>Distance between points (m)
-        <input data-scale-distance type="number" inputmode="decimal" min=".01" step="any" required></label>
+      ${pointCount === 2 ? `<label>Distance between points (${unit})
+        <input data-scale-distance type="number" inputmode="decimal" min="${numberInUnit(.01, factor)}" step="any" required></label>
         <button data-action="apply-scale">Apply scale</button>` : ''}
       ${calibration || this.scaleStatus ? `<p class="wide hint" role="status" data-scale-status>${escape(this.scaleStatus || scalePrompt)}</p>` : ''}
     </fieldset>`;
@@ -875,16 +964,18 @@ class SolarShadeFlowEditor extends HTMLElement {
     if (!field.reportValidity()) return;
     const [first, second] = this.calibration.points;
     const fractionOfWidth = Math.hypot(second.x - first.x, (second.y - first.y) / imageAspect(this.config));
-    const width = Number(field.value) / fractionOfWidth;
+    const factor = this.usesImperialLengths() ? feetInMetres : 1;
+    const unit = this.usesImperialLengths() ? 'ft' : 'm';
+    const width = Number(field.value) * factor / fractionOfWidth;
     if (!Number.isFinite(width) || width < 1 || width > 2000) {
       this.shadowRoot.querySelector('[data-scale-status]').textContent =
-        'The calculated full image width is outside the supported range of 1 to 2,000 m. Check the points and distance.';
+        `The calculated full image width must be between ${labels.format(1 / factor)} and ${labels.format(2000 / factor)} ${unit}. Check the points and distance.`;
       return;
     }
     this.config.width_m = width;
     this.config.scale_calibrated = true;
     this.calibration = null;
-    this.scaleStatus = 'Scale set. The full image is ' + labels.format(width) + ' m wide.';
+    this.scaleStatus = `Scale set. The full image is ${labels.format(width / factor)} ${unit} wide.`;
     this.render();
     this.emit();
   }
@@ -1024,7 +1115,7 @@ class SolarShadeFlowEditor extends HTMLElement {
       return;
     }
     const key = field.dataset.key;
-    const target = ['image', 'aspect', 'width_m', 'north', 'show_north'].includes(key) ? this.config : active;
+    const target = ['image', 'aspect', 'width_m', 'north', 'show_north', 'length_units'].includes(key) ? this.config : active;
     if (!target || (field.type === 'number' && field.value === '')) return;
     if ((key === 'from' && field.value === target.to) || (key === 'to' && field.value === target.from)) {
       this.render();
@@ -1032,7 +1123,9 @@ class SolarShadeFlowEditor extends HTMLElement {
     }
     target[key] = field.type === 'number' ? Number(field.value)
       : field.type === 'checkbox' ? field.checked : field.value;
-    if (layoutFields.has(key)) target[key] = target[key] * 100 / metresAcross(this.config, key);
+    if (field.dataset.lengthFactor) target[key] *= Number(field.dataset.lengthFactor);
+    if (layoutFields.has(key)) target[key] = Math.min(100, target[key] * 100 / metresAcross(this.config, key));
+    if (key === 'width_m') target[key] = clamp(target[key], 1, 2000);
     if (key === 'width_m') this.config.scale_calibrated = true;
     if (key === 'image') {
       delete this.config.image_name;
@@ -1040,7 +1133,7 @@ class SolarShadeFlowEditor extends HTMLElement {
       this.photoError = false;
       this.calibration = null;
     }
-    if (['image', 'aspect', 'width_m'].includes(key)) this.scaleStatus = '';
+    if (['image', 'aspect', 'width_m', 'length_units'].includes(key)) this.scaleStatus = '';
     this.render();
     this.emit();
   }
@@ -1048,6 +1141,12 @@ class SolarShadeFlowEditor extends HTMLElement {
   act(action) {
     const { config } = this;
     const flow = config.flows.find(item => item.id === this.active);
+    if (action === 'reset-flow-color' && flow) {
+      delete flow.color;
+      this.render();
+      this.emit();
+      return;
+    }
     if (action === 'live') {
       this.previewDate = '';
       this.render();
