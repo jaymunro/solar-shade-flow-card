@@ -14,7 +14,7 @@ A Home Assistant dashboard card for drawing your own energy flow diagram on a ba
 <details>
 <summary>See the editor and shadow preview</summary>
 
-![Card editor with the date, time slider and Live sun controls directly above the roof preview.](shadow-preview-v0.1.1.jpg)
+![Card editor with the cloudiness slider, battery charge meter, minimum flow power and weather fallback](shadow-preview-v0.6.0.webp)
 
 Set a date and move the time slider to preview shadows, or choose **Live sun** to return to the current sun position.
 
