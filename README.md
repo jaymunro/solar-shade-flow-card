@@ -52,6 +52,8 @@ Choose an object based on what it represents on your dashboard.
 
 Add objects, select the object where a flow should start, and press **Add flow**. Click the destination on the image or choose it from the list. Drag the object to move it and use the bend handles to route its flow. Assign existing Home Assistant entities to the readings and flows. Save through the normal dashboard editor.
 
+See the [energy flow setup guide](docs/flow-setup.md) for a Powerwall example, sign conventions and optional estimates for unmetered paths.
+
 Use **Upload photo** to choose a JPEG, PNG or GIF. Home Assistant stores the original in its image store, and the card saves a reference to it. **Download photo** saves the source image without the card's overlays. The standalone demo keeps the uploaded image in memory for the open demo session. An image URL such as `/local/my-roof.jpg` also works.
 
 Under **Background scale and orientation**, set the real width shown and the direction of north. Use 0° for north at the top of the image, or 90° for north at the right. **Show north indicator on the card** adds an arrow using the same direction as the shadow model.
