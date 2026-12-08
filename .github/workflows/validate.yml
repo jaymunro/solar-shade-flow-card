@@ -1,0 +1,23 @@
+name: Validate Marketplace package
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: HACS validation
+        uses: hacs/action@main
+        with:
+          category: plugin
+          comment: false
