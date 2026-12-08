@@ -20,6 +20,8 @@ const imageAspect = config => clamp(Number(config.aspect) || defaults.aspect, 0.
 const northAngle = config => ((Number(config.north) || 0) % 360 + 360) % 360 || 0;
 const photoTypes = ['image/jpeg', 'image/png', 'image/gif'];
 const photoAccept = photoTypes.join(',');
+const powerUnits = new Map([['W', 1], ['kW', 1000], ['MW', 1e6]]);
+const entityPageSize = 30;
 const arrayRect = (object, sceneHeight) =>
   `x="${object.x * 10 - object.size_x * 5}" y="${(object.y - object.size_y / 2) * sceneHeight / 100}"
     width="${object.size_x * 10}" height="${object.size_y * sceneHeight / 100}" rx="4"`;
@@ -41,9 +43,9 @@ function imageUrl(value) {
 }
 
 function powerInWatts(state) {
-  const unit = state?.attributes?.unit_of_measurement;
-  if (!state || !['W', 'kW', 'MW'].includes(unit) || !state.state?.trim()) return null;
-  const watts = Number(state.state) * { W: 1, kW: 1000, MW: 1e6 }[unit];
+  const multiplier = powerUnits.get(state?.attributes?.unit_of_measurement);
+  if (!multiplier || !state.state?.trim()) return null;
+  const watts = Number(state.state) * multiplier;
   return Number.isFinite(watts) ? watts : null;
 }
 
@@ -288,6 +290,30 @@ const option = (value, title, selected) =>
 const input = (label, name, value, type = 'text', extra = '') =>
   `<label>${escape(label)}<input data-key="${name}" type="${type}" value="${escape(value)}" ${extra}></label>`;
 
+function entityChoices(states, kind, current, search = '') {
+  const tokens = search.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
+  const title = key => {
+    const name = states[key]?.attributes?.friendly_name;
+    return name && name !== key ? name + ' · ' + key : key;
+  };
+  const matches = Object.keys(states).filter(key => {
+    const allowed = kind === 'power'
+      ? powerUnits.has(states[key]?.attributes?.unit_of_measurement)
+      : /^(sensor|number|input_number)\./.test(key);
+    if (!allowed || key === current) return false;
+    const label = title(key).toLocaleLowerCase();
+    return tokens.every(token => label.includes(token));
+  }).map(key => ({ key, label: title(key) })).sort((a, b) => a.label.localeCompare(b.label));
+  const visible = matches.slice(0, entityPageSize);
+  const options = option('', 'Choose an entity', current || '') +
+    (current ? option(current, title(current), current) : '') +
+    visible.map(item => option(item.key, item.label, current)).join('');
+  const status = matches.length > entityPageSize
+    ? `Showing ${entityPageSize} of ${matches.length} results. Type to narrow the list.`
+    : tokens.length && !matches.length ? (current ? 'No additional entities match.' : 'No matching entities.') : '';
+  return { options, status };
+}
+
 class SolarShadeFlowEditor extends HTMLElement {
   constructor() {
     super();
@@ -341,13 +367,14 @@ class SolarShadeFlowEditor extends HTMLElement {
       ? 'Choose where the flow from ' + (pickOrigin.label || kinds[pickOrigin.kind]) + ' goes.'
       : 'Choose where the flow starts.';
     const entity = (label, name, current) => {
-      const states = this._hass?.states ?? {};
-      const candidates = Object.keys(states).filter(key => name === 'entity' && activeFlow
-        ? ['W', 'kW', 'MW'].includes(states[key].attributes?.unit_of_measurement)
-        : /^(sensor|number|input_number)\./.test(key));
-      const options = [...new Set([...(current ? [current] : []), ...candidates.sort()])];
-      return `<label>${label}<select data-key="${name}">${option('', 'Choose an entity', current)}
-        ${options.map(key => option(key, key, current)).join('')}</select></label>`;
+      const kind = activeFlow ? 'power' : 'reading';
+      const { options, status } = entityChoices(this._hass?.states ?? {}, kind, current);
+      return `<div class="entity-choice">
+        <label>${label}<input data-entity-search="${kind}" type="search" placeholder="Search by name or ID"
+          aria-label="Search ${label.toLowerCase()}" autocomplete="off"></label>
+        <select data-key="${name}" aria-label="${label}">${options}</select>
+        <p class="hint" role="status" data-entity-results${status ? '' : ' hidden'}>${status}</p>
+      </div>`;
     };
     const endpoint = (label, key) => `<label>${label}<select data-key="${key}">
       ${nodeOptions(activeFlow[key], activeFlow[key === 'from' ? 'to' : 'from'])}</select></label>`;
@@ -412,6 +439,8 @@ class SolarShadeFlowEditor extends HTMLElement {
       legend{font-weight:700;padding:0 5px}
       label{display:grid;grid-template-columns:minmax(0,1fr);align-content:end;gap:4px;min-width:0;overflow-wrap:anywhere}
       label>input,label>select{width:100%;min-width:0}
+      .entity-choice{display:grid;gap:4px;min-width:0}
+      .entity-choice>select{width:100%;min-width:0}
       .wide{grid-column:1/-1}
       .check{display:flex;align-items:center;align-self:center}
       .check>input{flex:none;width:auto}
@@ -507,6 +536,17 @@ class SolarShadeFlowEditor extends HTMLElement {
       button.addEventListener('click', () => this.act(button.dataset.action)));
     this.shadowRoot.querySelectorAll('input[data-key],select[data-key]').forEach(field =>
       field.addEventListener('change', () => this.change(field, active)));
+    this.shadowRoot.querySelectorAll('[data-entity-search]').forEach(field =>
+      field.addEventListener('input', () => {
+        const container = field.closest('.entity-choice');
+        const select = container.querySelector('select');
+        const results = container.querySelector('[data-entity-results]');
+        const { options, status } = entityChoices(
+          this._hass?.states ?? {}, field.dataset.entitySearch, select.value, field.value);
+        select.innerHTML = options;
+        results.textContent = status;
+        results.hidden = !status;
+      }));
     this.shadowRoot.querySelector('[data-control="selection"]')?.addEventListener('change', event => {
       this.active = event.target.value || null;
       this.render();
