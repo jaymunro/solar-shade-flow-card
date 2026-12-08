@@ -1,0 +1,22 @@
+name: Support request
+description: Ask for help installing, configuring or using the card.
+labels: ["question"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the [README](https://github.com/jaymunro/solar-shade-flow-card#readme) and search open and closed issues first. This request is public. Redact private URLs, tokens, addresses and other identifying details.
+  - type: input
+    id: setup
+    attributes:
+      label: Installed card and Home Assistant versions
+      description: Include your install method and device or browser if relevant. Say where you got stuck if installation is incomplete.
+    validations:
+      required: true
+  - type: textarea
+    id: question
+    attributes:
+      label: What are you trying to set up, and where are you stuck?
+      description: Describe what you tried and what you saw. A redacted screenshot, small YAML excerpt, or example sensor state and unit can help.
+    validations:
+      required: true

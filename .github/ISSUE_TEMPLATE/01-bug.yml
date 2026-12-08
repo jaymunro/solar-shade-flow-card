@@ -1,0 +1,46 @@
+name: Bug report
+description: Report something the card already supports that behaves incorrectly.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search open and closed issues first. This report is public. Remove passwords, tokens, addresses, private URLs and other identifying details from screenshots, logs and YAML. Share only the relevant excerpt.
+  - type: input
+    id: card-version
+    attributes:
+      label: Installed card version or commit
+      description: Check the installed version in Marketplace or HACS, or note the downloaded release or commit for a manual install.
+      placeholder: v0.1.1
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Home Assistant version, install method and viewing device
+      description: Include Marketplace, HACS or manual install, plus the browser or Companion app, operating system and device. For layout bugs, include the approximate editor width or orientation.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+      description: List the smallest sequence that shows the problem, starting with the relevant dashboard or editor view. Say how often it happens.
+      placeholder: |
+        1. Open the card editor on an iPad in landscape.
+        2. Open Shadow preview and select a date.
+        3. Drag the time slider.
+    validations:
+      required: true
+  - type: textarea
+    id: expected-actual
+    attributes:
+      label: Expected and actual behaviour
+      description: Describe what you expected and what happened. If this worked before, include the last known working version.
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Configuration, readings or screenshots
+      description: Attach relevant, redacted evidence. For flows, include the sensor's state, unit and sign. For shadows, include Live sun or preview mode, date, time and time zone, plus relevant scale or orientation. For loading errors, paste the first relevant browser console error.

@@ -64,6 +64,10 @@ Add a chimney or a metal flue and enter its dimensions to preview its shadow. Li
 
 This version projects shadows onto a flat plane. Roof pitch and multiple roof faces, weather-dependent shadow softness, and pylons are future work. The card uses existing entities, and configuration is saved as dashboard card data. It does not write to devices or create helpers.
 
+## Report an issue
+
+[Report a bug, suggest an enhancement or ask for help](https://github.com/jaymunro/solar-shade-flow-card/issues/new/choose). The [reporting guide](CONTRIBUTING.md) explains which form to use and what information helps.
+
 ## Licence
 
 The card code is available under the [MIT licence](LICENSE).

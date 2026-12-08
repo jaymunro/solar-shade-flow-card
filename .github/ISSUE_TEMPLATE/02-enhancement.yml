@@ -1,0 +1,22 @@
+name: Enhancement request
+description: Suggest a new capability or an improvement to an existing workflow.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search open and closed issues first. This request is public. Redact identifying details from examples and screenshots.
+  - type: textarea
+    id: need
+    attributes:
+      label: What are you trying to do?
+      description: Describe the use case, who it would help and what is difficult with the current card.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would a good result look like?
+      description: Describe how the workflow should behave. Include an example, mockup or workaround if you have one.
+    validations:
+      required: true
