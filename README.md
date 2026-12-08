@@ -70,6 +70,8 @@ A flow reads its selected power sensor in W, kW or MW. Its sign sets direction a
 
 Select a flow to change its colour and line pattern, add a glow, or turn off animation. A solid line stays continuous while a moving highlight shows direction. Badge readings use kW from 1,000 W in either direction, and W for smaller readings.
 
+Under **Flow display**, set **Minimum flow power (W)** to control when lines light up. The default is 20 W in either direction. Below that, lines are dimmed like zero flow. Set it to 0 to highlight any nonzero flow.
+
 On the dashboard, tap a flow line to see its current power and direction. Tap a badge to open Home Assistant's entity details and history where available. If a battery has separate power and charge level entities, use the **%** button for its charge-level history.
 
 Search by Home Assistant display name or entity ID if the entity list is long. Object readings default to power. The battery charge field defaults to battery sensors and unclassified percentage readings with a battery or charge-related name. Clear the field's filter to see other sensors, numbers and input numbers. Flow choices show only entities with power units of W, kW or MW. Each picker shows up to 30 matches plus the current selection.

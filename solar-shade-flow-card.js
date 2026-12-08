@@ -36,6 +36,7 @@ const northAngle = config => ((Number(config.north) || 0) % 360 + 360) % 360 || 
 const photoTypes = ['image/jpeg', 'image/png', 'image/gif'];
 const photoAccept = photoTypes.join(',');
 const powerUnits = new Map([['W', 1], ['kW', 1000], ['MW', 1e6]]);
+const defaultMinimumFlowWatts = 20;
 const defaultFlowColor = '#a8ddef';
 const flowPatterns = {
   default: { label: 'Default (short dashes)', dash: '7 23', period: 30 },
@@ -136,6 +137,11 @@ function powerInWatts(state) {
 
 function formatPower(watts) {
   return Math.abs(watts) >= 1000 ? `${powerLabels.format(watts / 1000)} kW` : `${powerLabels.format(watts)} W`;
+}
+
+function minimumFlowWatts(config) {
+  const watts = Number(config.minimum_flow_w ?? defaultMinimumFlowWatts);
+  return config.minimum_flow_w === '' || !Number.isFinite(watts) || watts < 0 ? defaultMinimumFlowWatts : watts;
 }
 
 const flowReversed = (flow, watts) => (watts < 0) !== Boolean(flow.reverse);
@@ -517,11 +523,12 @@ class SolarShadeFlowCard extends HTMLElement {
         node.removeAttribute('lengthAdjust');
       }
     });
+    const minimum = minimumFlowWatts(this.config);
     this.flowTracks.forEach(track => {
       const index = Number(track.dataset.flowTrack);
       const flow = this.config.flows[index];
       const watts = powerInWatts(states[flow.entity]);
-      const active = watts !== null && Math.abs(watts) >= 1;
+      const active = watts !== null && watts !== 0 && Math.abs(watts) >= minimum;
       track.toggleAttribute('data-active', active);
       if (active) track.setAttribute('aria-label', formatPower(watts));
       else track.removeAttribute('aria-label');
@@ -826,6 +833,10 @@ class SolarShadeFlowEditor extends HTMLElement {
         ${choices.map(([key, title]) => option(key, title, this.active)).join('')}</select></label>
       ${fields}${positionHint}${badgeControls}${activeObject ? '<button data-action="delete">Remove object</button>' : ''}
     </fieldset>`}
+    <fieldset><legend>Flow display</legend>
+      ${input('Minimum flow power (W)', 'minimum_flow_w', minimumFlowWatts(config), 'number', 'min="0" step="any" required')}
+      <p class="wide hint">Flows below this power are dimmed in either direction. Enter 0 to highlight any nonzero flow.</p>
+    </fieldset>
     <fieldset><legend>Background image</legend>
       <div class="wide photo-actions">
         <input data-photo-input type="file" aria-label="Choose a roof photo" accept="${photoAccept}" hidden>
@@ -1248,7 +1259,8 @@ class SolarShadeFlowEditor extends HTMLElement {
       return;
     }
     const key = field.dataset.key;
-    const target = ['image', 'aspect', 'width_m', 'north', 'show_north', 'length_units'].includes(key) ? this.config : active;
+    const target = ['image', 'aspect', 'width_m', 'north', 'show_north', 'length_units', 'minimum_flow_w'].includes(key)
+      ? this.config : active;
     if (!target || (field.type === 'number' && field.value === '')) return;
     if ((key === 'from' && field.value === target.to) || (key === 'to' && field.value === target.from)) {
       this.render();
