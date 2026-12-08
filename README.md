@@ -11,7 +11,7 @@ Open `demo.html` in a browser. It comes with a fictional roof and test readings.
 1. Copy `solar-shade-flow-card.js` into Home Assistant's `config/www/` directory.
 2. Under **Settings → Dashboards → Resources**, add `/local/solar-shade-flow-card.js` as a JavaScript module.
 3. In a dashboard, choose **Add card → Solar Shade & Flow Card**.
-4. Add objects, select the object where a flow should start, and press **Add flow**. Click the destination on the image or choose it from the list. Drag anywhere on the object to move it and use the bend handles to route its flow. Assign existing Home Assistant entities to the readings and flows. Save through the normal dashboard editor.
+4. Add objects, select the object where a flow should start, and press **Add flow**. Click the destination on the image or choose it from the list. Drag the object to move it and use the bend handles to route its flow. Assign existing Home Assistant entities to the readings and flows. Save through the normal dashboard editor.
 
 Use **Upload photo** to choose a JPEG, PNG or GIF. Home Assistant stores the original in its image store, and the card saves a reference to it. **Download photo** saves the source image without the card's overlays. The standalone demo keeps the uploaded image in memory for the open demo session. An image URL such as `/local/my-roof.jpg` also works.
 
@@ -21,7 +21,9 @@ Uploading a photo fills in its aspect ratio. If you know a shorter distance in t
 
 After setting the scale, the editor shows object positions and solar array width and height in metres. Positions measure from the image edges to the object's centre. Items stay anchored to the same spot on the image if you recalibrate the scale.
 
-Click empty space to clear the current selection. Arrow keys move a focused object or bend. Enter opens the selected object's controls.
+Drag a solar badge to place it on or beside its array. Drag the panel area to move the array and badge together. Use **Centre badge on array** to reset the badge position. Badges widen and wrap to fit longer names.
+
+Click empty space to clear the current selection. Arrow keys move a focused object, badge or bend. Enter opens the selected object's controls.
 
 Click or tap a flow line to select it in the editor, or focus it and press Enter. To route it along the grid, turn on **Horizontal and vertical only**. Both routing modes use rounded bends.
 
