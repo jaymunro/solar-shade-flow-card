@@ -25,6 +25,7 @@ function imageUrl(value) {
   if (!value) return '';
   try {
     const url = new URL(value, document.baseURI);
+    if (url.protocol === 'file:' && document.location.protocol === 'file:') return url.href;
     return ['https:', 'http:'].includes(url.protocol) ? url.href : '';
   } catch {
     return '';
@@ -94,8 +95,43 @@ function flowPath(flow, objects, scene) {
   const from = objects.find(object => object.id === flow.from);
   const to = objects.find(object => object.id === flow.to);
   if (!from || !to) return '';
-  return [from, ...(flow.bends ?? []), to].map((point, index) =>
-    `${index ? 'L' : 'M'} ${point.x * 10} ${point.y * scene.height / 100}`).join(' ');
+  const points = [];
+  function append(point) {
+    const previous = points.at(-1);
+    if (previous?.x === point.x && previous?.y === point.y) return;
+    points.push(point);
+  }
+  for (const object of [from, ...(flow.bends ?? []), to]) {
+    const point = { x: object.x * 10, y: object.y * scene.height / 100 };
+    const previous = points.at(-1);
+    if (flow.orthogonal && previous && previous.x !== point.x && previous.y !== point.y) {
+      append({ x: point.x, y: previous.y });
+    }
+    append(point);
+  }
+  if (points.length < 2) return '';
+  const position = point => point.x.toFixed(3) + ' ' + point.y.toFixed(3);
+  let path = 'M ' + position(points[0]);
+  for (let index = 1; index < points.length - 1; index++) {
+    const previous = points[index - 1];
+    const corner = points[index];
+    const next = points[index + 1];
+    const inX = previous.x - corner.x;
+    const inY = previous.y - corner.y;
+    const outX = next.x - corner.x;
+    const outY = next.y - corner.y;
+    if (Math.abs(inX * outY - inY * outX) < .001) {
+      path += ' L ' + position(corner);
+      continue;
+    }
+    const incoming = Math.hypot(inX, inY);
+    const outgoing = Math.hypot(outX, outY);
+    const trim = Math.min(13, incoming / 2, outgoing / 2);
+    const before = { x: corner.x + inX * trim / incoming, y: corner.y + inY * trim / incoming };
+    const after = { x: corner.x + outX * trim / outgoing, y: corner.y + outY * trim / outgoing };
+    path += ' L ' + position(before) + ' Q ' + position(corner) + ' ' + position(after);
+  }
+  return path + ' L ' + position(points.at(-1));
 }
 
 class SolarShadeFlowCard extends HTMLElement {
@@ -280,6 +316,8 @@ class SolarShadeFlowEditor extends HTMLElement {
     };
     const endpoint = (label, key) => `<label>${label}<select data-key="${key}">
       ${nodes.map(node => option(node.id, node.label || kinds[node.kind], activeFlow[key])).join('')}</select></label>`;
+    const flowName = flow => 'Flow · ' + [flow.from, flow.to]
+      .map(key => nodes.find(node => node.id === key)?.label ?? '?').join(' → ');
     const size = 'min="1" max="100" step="1"';
     const distance = 'min=".05" max="30" step=".05"';
     const fields = activeObject ? [
@@ -303,18 +341,21 @@ class SolarShadeFlowEditor extends HTMLElement {
       ]),
     ].join('') : activeFlow ? [
       endpoint('From', 'from'), endpoint('To', 'to'), entity('Power entity', 'entity', activeFlow.entity),
+      `<label class="check"><input data-key="orthogonal" type="checkbox"${activeFlow.orthogonal ? ' checked' : ''}>Horizontal and vertical only</label>`,
       `<label class="check"><input data-key="reverse" type="checkbox"${activeFlow.reverse ? ' checked' : ''}>Reverse positive direction</label>`,
       '<button data-action="bend">Add bend</button>',
       '<button data-action="unbend"' + (!activeFlow.bends?.length ? ' disabled' : '') + '>Remove last bend</button>',
     ].join('') : '';
     const choices = [...config.objects.map(object => [object.id, object.label || kinds[object.kind]]),
-      ...config.flows.map(flow => [flow.id, 'Flow · ' + [flow.from, flow.to]
-        .map(key => nodes.find(node => node.id === key)?.label ?? '?').join(' → ')])];
+      ...config.flows.map(flow => [flow.id, flowName(flow)])];
 
     this.shadowRoot.innerHTML = `<style>
       :host{display:block;color:var(--primary-text-color,#ecf5f6);font:14px system-ui,sans-serif}
       .scene{position:relative}
       .handles{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+      .handles .flow-hit{pointer-events:stroke;cursor:pointer;fill:none;stroke:transparent;stroke-width:20;vector-effect:non-scaling-stroke}
+      .handles .flow-hit:hover,.handles .flow-hit:focus-visible{stroke:#a8ddef45;outline:none}
+      .handles .flow-highlight{fill:none;stroke:#f7cd77;stroke-width:3;stroke-linecap:round}
       .handles circle{pointer-events:auto;cursor:grab;touch-action:none;fill:#183444;stroke:#b0dded;stroke-width:2}
       .handles circle[data-current]{fill:#f7cd77;stroke:#20333a;stroke-width:3}
       .handles circle:focus-visible{stroke:white;stroke-width:4;outline:none}
@@ -335,7 +376,7 @@ class SolarShadeFlowEditor extends HTMLElement {
       .preview-options input{min-width:110px}
     </style>
     <div class="scene"><${cardType}></${cardType}>
-      <svg class="handles" viewBox="0 0 ${width} ${height}" aria-label="Drag objects and route bends"></svg>
+      <svg class="handles" viewBox="0 0 ${width} ${height}" aria-label="Select flows or move objects and bends"></svg>
     </div>
     <div class="toolbar">
       <select data-control="kind" aria-label="Object type">${Object.entries(kinds).map(([kind, title]) => option(kind, title)).join('')}</select>
@@ -369,7 +410,13 @@ class SolarShadeFlowEditor extends HTMLElement {
     svg.addEventListener('pointermove', event => this.moveDrag(event));
     svg.addEventListener('pointerup', event => this.endDrag(event));
     svg.addEventListener('pointercancel', event => this.endDrag(event));
-    svg.addEventListener('keydown', event => this.moveWithKeys(event));
+    svg.addEventListener('click', event => this.selectFlow(event.target.dataset.flowHit));
+    svg.addEventListener('keydown', event => {
+      if (event.target.dataset.flowHit && ['Enter', ' '].includes(event.key)) {
+        event.preventDefault();
+        this.selectFlow(event.target.dataset.flowHit, true);
+      } else this.moveWithKeys(event);
+    });
     this.shadowRoot.querySelectorAll('button[data-action]').forEach(button =>
       button.addEventListener('click', () => this.act(button.dataset.action)));
     this.shadowRoot.querySelectorAll('input[data-key],select[data-key]').forEach(field =>
@@ -403,14 +450,37 @@ class SolarShadeFlowEditor extends HTMLElement {
   }
 
   paintHandles() {
-    const { height } = sceneSize(this.config);
-    const activeFlow = this.config.flows.find(flow => flow.id === this.active);
+    const scene = sceneSize(this.config);
+    const { height } = scene;
+    const { objects, flows } = this.config;
+    const activeFlow = flows.find(flow => flow.id === this.active);
+    const flowTargets = flows.map(flow => {
+      const path = flowPath(flow, objects, scene);
+      if (!path) return '';
+      const active = flow === activeFlow;
+      const labels = [flow.from, flow.to].map(key => {
+        const object = objects.find(item => item.id === key);
+        return object.label || kinds[object.kind];
+      }).join(' to ');
+      return (active ? `<path class="flow-highlight" d="${path}"/>` : '') +
+        `<path class="flow-hit" data-flow-hit="${escape(flow.id)}" d="${path}" tabindex="0"
+          role="button" aria-pressed="${active}" aria-label="Select flow from ${escape(labels)}"/>`;
+    }).join('');
     const handle = (object, key, text, current) => `<circle data-handle="${escape(key)}"
       cx="${object.x * 10}" cy="${object.y * height / 100}" r="${current ? 9 : 7}"
       tabindex="0" role="button" aria-label="${escape(text)}"${current ? ' data-current' : ''}/>`;
-    this.shadowRoot.querySelector('.handles').innerHTML =
-      this.config.objects.map(object => handle(object, object.id, 'Move ' + (object.label || kinds[object.kind]), object.id === this.active)).join('') +
+    this.shadowRoot.querySelector('.handles').innerHTML = flowTargets +
+      objects.map(object => handle(object, object.id, 'Move ' + (object.label || kinds[object.kind]), object.id === this.active)).join('') +
       (activeFlow?.bends ?? []).map((bend, index) => handle(bend, 'bend:' + index, 'Move bend ' + (index + 1), true)).join('');
+  }
+
+  selectFlow(key, focus = false) {
+    if (!key || !this.config.flows.some(flow => flow.id === key)) return;
+    this.active = key;
+    this.render();
+    if (focus) {
+      [...this.shadowRoot.querySelectorAll('[data-flow-hit]')].find(path => path.dataset.flowHit === key)?.focus();
+    }
   }
 
   pointFor(key) {
