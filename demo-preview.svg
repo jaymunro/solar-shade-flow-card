@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" width="1000" height="600" role="img" aria-label="Solar Shade &amp; Flow Card with fictional energy readings">
+<style>text{font-family:system-ui,sans-serif;text-anchor:middle;pointer-events:none}
+      .flow-base{fill:none;stroke:#91a9b855;stroke-width:5;stroke-linecap:round;stroke-linejoin:round}
+      .flow-pulse{fill:none;stroke:#a8ddef;stroke-width:4;stroke-dasharray:7 23;stroke-linecap:round;opacity:0}
+      .flow-pulse[data-active]{opacity:.86}
+      .label{font-size:16px;fill:#eef6fa;font-weight:600}
+      .reading{font-size:20px;fill:white;font-weight:700;font-variant-numeric:tabular-nums}
+      .reading[data-multiple]{font-size:16px}
+      .north-indicator text{font:700 10px system-ui;fill:#eef6fa}</style>
+<defs><clipPath id="outline"><rect width="1000" height="600" rx="14"/></clipPath></defs>
+<g clip-path="url(#outline)">
+      <defs>
+        <pattern id="grid" width="30" height="30" patternUnits="userSpaceOnUse"><path d="M30 0H0V30" fill="none" stroke="#a5bdc71f"></path></pattern>
+        <filter id="shade-blur" x="-30" y="-30" width="1060" height="660" filterUnits="userSpaceOnUse"><feGaussianBlur stdDeviation="1.2"></feGaussianBlur></filter>
+      </defs>
+      <rect width="100%" height="100%" fill="#182930"></rect><rect width="100%" height="100%" fill="url(#grid)"></rect>
+      <svg width="1000" height="600" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" role="img" aria-label="Illustrated sample house from above">
+  <defs>
+    <pattern id="seams" width="15" height="15" patternUnits="userSpaceOnUse"><path d="M0 0v15" stroke="#c3d1d7" stroke-opacity=".25"/></pattern>
+    <pattern id="lawn" width="12" height="12" patternUnits="userSpaceOnUse"><path d="M0 0l12 12" stroke="#afcba8" stroke-opacity=".065"/></pattern>
+    <linearGradient id="roof" x2="0" y2="1"><stop stop-color="#5f737e"/><stop offset="1" stop-color="#425360"/></linearGradient>
+  </defs>
+  <path fill="#263c32" d="M0 0h1000v600H0z"/><path fill="url(#lawn)" d="M0 0h1000v600H0z"/>
+  <path d="M674 322h326v174H585z" fill="#9d9682"/>
+  <path d="M826 0h174v600H826z" fill="#657071"/><path d="M939 0h4v600h-4z" fill="#b4b5a3"/>
+  <g fill="#819375"><circle cx="98" cy="83" r="62"/><circle cx="148" cy="51" r="56"/><circle cx="113" cy="506" r="63"/><circle cx="169" cy="549" r="51"/><circle cx="779" cy="89" r="54"/></g>
+  <g fill="#a3b58d" opacity=".60"><circle cx="84" cy="71" r="41"/><circle cx="152" cy="47" r="36"/><circle cx="92" cy="494" r="38"/><circle cx="166" cy="532" r="33"/></g>
+  <path d="M238 141h470v349H238z" fill="#263238"/>
+  <path d="M224 128h474v347H224z" fill="url(#roof)" stroke="#303c43" stroke-width="8"/>
+  <path d="M224 128h474v347H224z" fill="url(#seams)"/>
+  <path d="M224 307h474v168H224z" fill="#172833" fill-opacity=".27"/>
+  <path d="M223 307h476" fill="none" stroke="#84969d" stroke-width="5"/>
+  <path d="M597 305h156v165H597z" fill="#586b77" stroke="#324650" stroke-width="5"/>
+  <path d="M597 305h156v165H597z" fill="url(#seams)"/>
+  <path d="M597 387h156" stroke="#879aa4" stroke-width="4"/>
+</svg>
+
+      <g id="night" opacity="0"><rect width="100%" height="100%" fill="#071627"></rect></g>
+      <rect x="280" y="168" width="240" height="96" rx="4" fill="#264955aa" stroke="#a4cfdd" stroke-width="2"></rect>
+      <g id="shadows" fill="#10233c" opacity=".53" filter="url(#shade-blur)"><path d="M 570 252 L 625.642497503669 190.202745916073" fill="none" stroke="#10233c" stroke-width="6.249999999999999" stroke-linecap="round"></path><path d="M 625.642497503669 190.202745916073 L 631.398617935083 183.80992652808058" fill="none" stroke="#10233c" stroke-width="12.499999999999998" stroke-linecap="round"></path></g>
+      <path class="flow-base" d="M 400.000 216.000 L 400.000 341.000 Q 400.000 354.000 413.000 354.000 L 457.000 354.000 Q 470.000 354.000 470.000 367.000 L 470.000 402.000"></path><path class="flow-pulse" data-flow="0" d="M 400.000 216.000 L 400.000 341.000 Q 400.000 354.000 413.000 354.000 L 457.000 354.000 Q 470.000 354.000 470.000 367.000 L 470.000 402.000" data-active="" aria-label="3,100 W"></path><path class="flow-base" d="M 870.000 402.000 L 750.000 402.000 L 470.000 402.000"></path><path class="flow-pulse" data-flow="1" d="M 870.000 402.000 L 750.000 402.000 L 470.000 402.000" data-active="" aria-label="-920 W"></path><path class="flow-base" d="M 470.000 402.000 L 470.000 467.000 Q 470.000 480.000 457.000 480.000 L 193.000 480.000 Q 180.000 480.000 180.000 467.000 L 180.000 408.000"></path><path class="flow-pulse" data-flow="2" d="M 470.000 402.000 L 470.000 467.000 Q 470.000 480.000 457.000 480.000 L 193.000 480.000 Q 180.000 480.000 180.000 467.000 L 180.000 408.000" data-active="" aria-label="610 W"></path>
+      <g transform="translate(400 216)">
+          <title>Solar array</title>
+          <rect x="-66" y="-26.5" width="132" height="53" rx="9" fill="#112229" stroke="#f5cf75"></rect>
+          <text class="label"><tspan x="0" y="-6.5">Solar array</tspan></text>
+          <text class="reading" data-object="0" data-available-width="112" y="18.5">3.1 kW</text></g><g transform="translate(470 402)">
+          <title>House</title>
+          <rect x="-66" y="-26.5" width="132" height="53" rx="9" fill="#112229" stroke="#f1f6fc"></rect>
+          <text class="label"><tspan x="0" y="-6.5">House</tspan></text>
+          <text class="reading" data-object="1" data-available-width="112" y="18.5">1.57 kW</text></g><g transform="translate(870 402)">
+          <title>Grid</title>
+          <rect x="-66" y="-26.5" width="132" height="53" rx="9" fill="#112229" stroke="#8acafa"></rect>
+          <text class="label"><tspan x="0" y="-6.5">Grid</tspan></text>
+          <text class="reading" data-object="2" data-available-width="112" y="18.5">-920 W</text></g><g transform="translate(180 408)">
+          <title>Battery</title>
+          <rect x="-75" y="-26.5" width="150" height="53" rx="9" fill="#112229" stroke="#8de2b8"></rect>
+          <text class="label"><tspan x="0" y="-6.5">Battery</tspan></text>
+          <text class="reading" data-object="3" data-available-width="130" y="18.5" data-multiple="">610 W · 76 %</text></g><circle transform="translate(570 252)" r="6.25" fill="#c2b3a2" stroke="#283039"></circle>
+      
+    <svg x="934" y="14" width="50" height="59" class="north-indicator" viewBox="0 0 44 52" role="img" aria-label="North">
+      <rect x="1" y="1" width="42" height="50" rx="11" fill="#102128" fill-opacity=".92" stroke="#8fa5b0"></rect>
+      <g data-north-arrow="" transform="rotate(0 22 21)">
+        <path d="M22 7 30 31 22 26 14 31Z" fill="#f7cd77"></path>
+      </g>
+      <text x="22" y="44">N</text>
+    </svg></g>
+</svg>
