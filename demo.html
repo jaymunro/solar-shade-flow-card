@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Solar Shade &amp; Flow Card demo</title>
+<style>
+  *{box-sizing:border-box} body{margin:0;background:#101b20;color:#edf4f5;font:15px/1.5 system-ui,sans-serif}
+  main{max-width:930px;margin:auto;padding:clamp(18px,5vw,48px)}
+  h1{margin:0 0 9px;font-size:clamp(23px,5vw,38px);letter-spacing:-.03em}
+  p{margin:0 0 16px;color:#c0d1d3}
+  nav{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:18px}
+  button{color:inherit;font:inherit;background:#243942;border:1px solid #47616b;border-radius:6px;padding:6px 10px;cursor:pointer}
+  output{display:block;margin:10px 0;color:#a1dbc8}
+</style>
+<script defer src="solar-shade-flow-card.js"></script>
+</head>
+<body>
+<main>
+  <h1>Solar Shade &amp; Flow Card</h1>
+  <p>Drag an object or a route bend. Select it to change its settings. The readings are fictional.</p>
+  <nav><button id="solar">Solar and battery</button><button id="grid">Grid and house only</button></nav>
+  <solar-shade-flow-card-editor></solar-shade-flow-card-editor>
+  <output id="status" aria-live="polite"></output>
+</main>
+<script>
+window.addEventListener('DOMContentLoaded', () => {
+  const editor = document.querySelector('solar-shade-flow-card-editor');
+  const reading = (state, unit) => ({ state: String(state), attributes: { unit_of_measurement: unit } });
+  editor.hass = { config: {latitude: 45,longitude: -73}, states: {
+    'sun.sun': { attributes: {azimuth: 222,elevation: 36} },
+    'sensor.demo_solar': reading(3.1, 'kW'),
+    'sensor.demo_house': reading(1.57, 'kW'),
+    'sensor.demo_grid': reading(-920, 'W'),
+    'sensor.demo_battery': reading(610, 'W'),
+    'sensor.demo_charge': reading(76, '%'),
+  } };
+  const equipment = [
+    { id:'solar', kind:'solar', label:'Solar array', x:40,y:36,size_x:24,size_y:16,entity:'sensor.demo_solar' },
+    { id:'house', kind:'house', label:'House', x:47,y:67,entity:'sensor.demo_house' },
+    { id:'grid', kind:'grid', label:'Grid', x:87,y:67,entity:'sensor.demo_grid' },
+    { id:'battery', kind:'battery', label:'Battery', x:18,y:68,entity:'sensor.demo_battery',secondary_entity:'sensor.demo_charge' },
+    { id:'flue', kind:'flue', label:'Metal flue', x:57,y:42,height_m:1.6,diameter_m:.15,cap_diameter_m:.3,cap_height_m:.15 },
+  ];
+  const flows = [
+    { id:'generation', from:'solar', to:'house', entity:'sensor.demo_solar', bends:[{x:40,y:59},{x:47,y:59}] },
+    { id:'mains', from:'grid', to:'house', entity:'sensor.demo_grid', bends:[{x:75,y:67}] },
+    { id:'storage', from:'house', to:'battery', entity:'sensor.demo_battery', bends:[{x:47,y:80},{x:18,y:80}] },
+  ];
+  const status = document.querySelector('#status');
+  const show = full => {
+    editor.active = null;
+    editor.setConfig({ type:'custom:solar-shade-flow-card', image:'demo-roof.svg', aspect:1000/600, width_m:24, north:0,
+      objects:full ? equipment : equipment.filter(node => ['grid','house'].includes(node.id)),
+      flows:full ? flows : flows.filter(flow => flow.id === 'mains') });
+    status.textContent = '';
+  };
+  document.querySelector('#solar').onclick = () => show(true);
+  document.querySelector('#grid').onclick = () => show(false);
+  editor.addEventListener('config-changed', () => { status.textContent = 'Preview updated'; });
+  show(true);
+});
+</script>
+</body>
+</html>
