@@ -52,7 +52,7 @@ function powerInWatts(state) {
 function shadowMarkup(object, config, sun, height) {
   if (!Number.isFinite(sun?.elevation) || !Number.isFinite(sun?.azimuth) || sun.elevation <= 0) return '';
   const scale = 1000 / Math.max(1, Number(config.width_m) || 20);
-  const direction = radians(sun.azimuth - northAngle(config));
+  const direction = radians(sun.azimuth + northAngle(config));
   const offset = z => Math.min(2400, scale * z / Math.tan(radians(sun.elevation)));
   const x = object.x * 10;
   const y = object.y * height / 100;
