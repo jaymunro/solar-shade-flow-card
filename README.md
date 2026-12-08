@@ -17,7 +17,9 @@ Use **Upload photo** to choose a JPEG, PNG or GIF. Home Assistant stores the ori
 
 Under **Background scale and orientation**, set the real width shown and the direction of north. Use 0° for north at the top of the image, or 90° for north at the right. **Show north indicator on the card** adds an arrow using the same direction as the shadow model.
 
-Uploading a photo fills in its aspect ratio. The card uses that ratio to preserve the image proportions and calculate the corresponding height from its real width. Arrow keys move a focused object or bend. Enter opens the selected object's controls.
+Uploading a photo fills in its aspect ratio. If you know a shorter distance in the photo, choose **Calibrate from two points**, click its endpoints, enter the distance in metres and apply it. The card works out the full image width and height using the image proportions. Use a top-down image for best results.
+
+Click empty space to clear the current selection. Arrow keys move a focused object or bend. Enter opens the selected object's controls.
 
 Click or tap a flow line to select it in the editor, or focus it and press Enter. To route it along the grid, turn on **Horizontal and vertical only**. Both routing modes use rounded bends.
 
