@@ -27,7 +27,7 @@ Click or tap a flow line to select it in the editor, or focus it and press Enter
 
 A flow reads its selected power sensor in W, kW or MW. Its sign sets direction and its magnitude controls pulse speed. Use **Reverse positive direction** if your sensor uses the opposite sign convention. Load and device readings are display-only.
 
-Search by Home Assistant display name or entity ID if the entity list is long. Object readings accept sensors, numbers and input numbers. Flow choices show only entities with power units of W, kW or MW. Each picker shows up to 30 matches plus the current selection.
+Search by Home Assistant display name or entity ID if the entity list is long. Object readings default to power. The battery charge field defaults to battery sensors and unclassified percentage readings with a battery or charge-related name. Clear the field's filter to see other sensors, numbers and input numbers. Flow choices show only entities with power units of W, kW or MW. Each picker shows up to 30 matches plus the current selection.
 
 Add a chimney or a metal flue and enter its dimensions to preview its shadow. Live mode reads Home Assistant's `sun.sun`. The date and time controls preview another instant using the Home Assistant location and the viewing device's local time zone.
 
