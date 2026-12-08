@@ -13,7 +13,7 @@
   button{color:inherit;font:inherit;background:#243942;border:1px solid #47616b;border-radius:6px;padding:6px 10px;cursor:pointer}
   output{display:block;margin:10px 0;color:#a1dbc8}
 </style>
-<script defer src="solar-shade-flow-card.js?v=4f0880f9"></script>
+<script defer src="solar-shade-flow-card.js?v=9d222a85"></script>
 </head>
 <body>
 <main>
@@ -29,6 +29,7 @@ window.addEventListener('DOMContentLoaded', () => {
   const reading = (state, unit) => ({ state: String(state), attributes: { unit_of_measurement: unit } });
   editor.hass = { config: {latitude: 45,longitude: -73}, states: {
     'sun.sun': { attributes: {azimuth: 222,elevation: 36} },
+    'weather.demo': { state: 'partlycloudy', attributes: { friendly_name: 'Demo weather' } },
     'sensor.demo_solar': reading(3.1, 'kW'),
     'sensor.demo_house': reading(1.57, 'kW'),
     'sensor.demo_grid': reading(-920, 'W'),
@@ -54,6 +55,7 @@ window.addEventListener('DOMContentLoaded', () => {
   const show = full => {
     editor.active = null;
     editor.setConfig({ type:'custom:solar-shade-flow-card', image:'demo-roof.svg', aspect:1000/600, width_m:24, north:0, show_north:true,
+      cloud: full ? { enabled:true, weather_entity:'weather.demo', show_status:true } : undefined,
       objects:full ? equipment : equipment.filter(node => ['grid','house'].includes(node.id)),
       flows:full ? flows : flows.filter(flow => flow.id === 'mains') });
     status.textContent = '';

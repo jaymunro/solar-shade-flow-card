@@ -214,6 +214,68 @@ function sunPosition(date, latitude, longitude) {
   };
 }
 
+const cloudHistoryCache = new WeakMap();
+const cloudWeather = new Map(Object.entries({
+  sunny: 0, partlycloudy: .35, cloudy: .8, fog: .92, rainy: .9, pouring: 1,
+  lightning: .9, 'lightning-rainy': 1, snowy: .9, 'snowy-rainy': 1, hail: 1,
+}));
+
+function upperTypical(values, fraction) {
+  const sorted = [...values].sort((a, b) => a - b);
+  return sorted[Math.ceil(sorted.length * fraction) - 1];
+}
+
+function solarCloudHistory(hass, entities) {
+  const { latitude, longitude, time_zone: zone } = hass?.config ?? {};
+  if (!hass?.connection || !entities.length || ![latitude, longitude].every(Number.isFinite)) return null;
+  let cache = cloudHistoryCache.get(hass.connection);
+  if (!cache) cloudHistoryCache.set(hass.connection, cache = new Map());
+  const key = JSON.stringify([latitude, longitude, zone, entities]);
+  const now = Date.now();
+  const previous = cache.get(key);
+  if (previous?.expires > now) return previous.promise;
+  const record = { expires: now + 60 * 60_000 };
+  const localDate = new Intl.DateTimeFormat('en-CA', { timeZone: zone || 'UTC', dateStyle: 'short' });
+  const today = localDate.format(now);
+  const angles = new Map();
+  record.promise = Promise.resolve().then(() => hass.callWS({
+    type: 'recorder/statistics_during_period',
+    start_time: new Date(now - 7 * 86_400_000).toISOString(),
+    end_time: new Date(now).toISOString(),
+    statistic_ids: entities, period: '5minute', types: ['mean'], units: { power: 'W' },
+  })).then(result => entities.map(id => (result[id] ?? []).flatMap(row => {
+    if (!Number.isFinite(row.start) || !Number.isFinite(row.mean) || row.mean < 75) return [];
+    if (!angles.has(row.start)) {
+      const date = new Date(row.start + 150_000);
+      const day = localDate.format(date);
+      const sun = sunPosition(date, latitude, longitude);
+      angles.set(row.start, day === today || !sun || sun.elevation < 10 ? null : { ...sun, day });
+    }
+    const angle = angles.get(row.start);
+    return angle ? [{ ...angle, watts: row.mean }] : [];
+  }))).catch(() => {
+    record.expires = Date.now() + 5 * 60_000;
+    return null;
+  });
+  cache.set(key, record);
+  return record.promise;
+}
+
+function solarCloudRatios(history, entities, states, sun) {
+  return (history ?? []).flatMap((samples, index) => {
+    const watts = powerInWatts(states[entities[index]]);
+    if (watts === null || watts < 15) return [];
+    const daily = new Map();
+    for (const sample of samples) {
+      const azimuthDistance = Math.abs(((sample.azimuth - sun.azimuth + 540) % 360) - 180);
+      if (Math.abs(sample.elevation - sun.elevation) > 4 || azimuthDistance > 6) continue;
+      daily.set(sample.day, Math.max(sample.watts, daily.get(sample.day) ?? 0));
+    }
+    if (daily.size < 3) return [];
+    return [clamp(watts / upperTypical(daily.values(), .8), 0, 1)];
+  });
+}
+
 function flowPath(flow, objects, scene) {
   const from = objects.find(object => object.id === flow.from);
   const to = objects.find(object => object.id === flow.to);
@@ -299,6 +361,70 @@ class SolarShadeFlowCard extends HTMLElement {
     this.updateReadings();
   }
 
+  set previewCloud(value) {
+    this._previewCloud = value;
+    this.updateCloudLighting(this._previewSun ?? this._hass?.states?.['sun.sun']?.attributes);
+  }
+
+  cloudEstimate(config, sun) {
+    if (Number.isFinite(this._previewCloud)) return { cloud: this._previewCloud, source: 'Preview' };
+    const now = Date.now();
+    const states = this._hass?.states ?? {};
+    const entities = [...new Set(config.solar_entities ?? this.config.objects
+      .filter(object => object.kind === 'solar').map(object => object.entity).filter(Boolean))].sort();
+    const request = solarCloudHistory(this._hass, entities);
+    if (request !== this.cloudRequest) {
+      this.cloudRequest = request;
+      this.cloudHistory = null;
+      this.cloudLive = null;
+      request?.then(history => {
+        if (request !== this.cloudRequest) return;
+        this.cloudHistory = history;
+        this.cloudLive = null;
+        if (this.isConnected) this.updateCloudLighting(this._previewSun ?? this._hass?.states?.['sun.sun']?.attributes);
+      });
+    }
+    const previous = this.cloudLive;
+    if (previous?.config === config && now - previous.time < 5_000) return previous;
+    const grid = powerInWatts(states[config.grid_entity]);
+    const limit = powerInWatts(states[config.export_limit_entity]);
+    const exportingNearLimit = grid !== null && limit > 0 && -grid >= limit * .95;
+    const ratios = sun.elevation >= 10 && !exportingNearLimit
+      ? solarCloudRatios(this.cloudHistory, entities, states, sun) : [];
+    const enough = ratios.length >= Math.max(entities.length > 1 ? 2 : 1, Math.ceil(entities.length * .6));
+    const weather = cloudWeather.get(states[config.weather_entity]?.state);
+    const source = enough ? 'Solar history' : Number.isFinite(weather) ? 'Weather' : 'No estimate';
+    const estimate = enough ? clamp((.88 - upperTypical(ratios, .75)) / .65, 0, 1) : weather ?? 0;
+    const cloud = source === previous?.source
+      ? previous.cloud + (estimate - previous.cloud) * (1 - Math.exp(-(now - previous.time) / 25_000))
+      : estimate;
+    return this.cloudLive = { cloud, source, time: now, config };
+  }
+
+  updateCloudLighting(sun) {
+    const warm = this.shadowRoot.querySelector('#sunlight-tint');
+    if (!warm) return;
+    const config = this.config.cloud;
+    const daylight = Math.round(clamp(((sun?.elevation ?? 0) - 3) / 10, 0, 1) * 20) / 20;
+    const enabled = config?.enabled || Number.isFinite(this._previewCloud);
+    const { cloud, source } = enabled && daylight
+      ? this.cloudEstimate(config ?? {}, this._hass?.states?.['sun.sun']?.attributes ?? sun) : { cloud: 0, source: 'Off' };
+    const amount = Math.round(clamp(cloud, 0, 1) * 20) / 20;
+    const key = [source, amount, daylight, Boolean(enabled)].join('/');
+    if (this.cloudPaintKey === key) return;
+    this.cloudPaintKey = key;
+    warm.setAttribute('opacity', (enabled && source !== 'No estimate' ? daylight * .09 * (1 - amount) : 0).toFixed(3));
+    this.shadowRoot.querySelector('#cloud-tint').setAttribute('opacity', (daylight * .18 * amount).toFixed(3));
+    this.shadowRoot.querySelector('#shadows').setAttribute('opacity', (.53 - .37 * amount).toFixed(3));
+    this.shadowRoot.querySelector('#shadow-softness').setAttribute('stdDeviation', (1.2 + 2.6 * amount).toFixed(2));
+    const status = this.shadowRoot.querySelector('.cloud-status');
+    if (status) {
+      status.hidden = source === 'Off';
+      status.dataset.source = source;
+      status.textContent = source === 'No estimate' ? 'Cloud estimate unavailable' : source + ' · ' + Math.round(amount * 100) + '% cloud estimate';
+    }
+  }
+
   paint() {
     if (!this.config || !this.isConnected) return;
     for (const animation of this.animations) animation?.cancel();
@@ -306,6 +432,7 @@ class SolarShadeFlowCard extends HTMLElement {
     const image = imageUrl(this.config.image);
     const interactive = !this.hasAttribute('data-editor-preview');
     this.shadowKey = '';
+    this.cloudPaintKey = '';
     this.openFlow = null;
     const paths = this.config.flows.map(flow => flowPath(flow, this.config.objects, { width, height }));
     const titles = new Map(this.config.objects.map(object => [object.id, objectTitle(object)]));
@@ -316,6 +443,8 @@ class SolarShadeFlowCard extends HTMLElement {
       svg{display:block;width:100%;height:auto;user-select:none}
       .north-indicator{position:absolute;inset-block-start:8px;inset-inline-end:8px;
         width:clamp(34px,8%,54px);pointer-events:none}
+      .cloud-status{position:absolute;inset:auto auto 8px 8px;max-width:calc(100% - 16px);
+        color:#eef6fa;background:#102128e8;border-radius:5px;padding:4px 7px;font:12px system-ui,sans-serif;pointer-events:none}
       .north-indicator text{font-size:10px;font-weight:700;fill:#eef6fa}
       text{font-family:system-ui,sans-serif;text-anchor:middle;pointer-events:none}
       .flow path{fill:none;stroke-linecap:round;stroke-linejoin:round}
@@ -354,10 +483,12 @@ class SolarShadeFlowCard extends HTMLElement {
     </style><ha-card><svg viewBox="0 0 ${width} ${height}" aria-label="Home energy flow diagram" role="${interactive ? 'group' : 'img'}">
       <defs>
         <pattern id="grid" width="30" height="30" patternUnits="userSpaceOnUse"><path d="M30 0H0V30" fill="none" stroke="#a5bdc71f"/></pattern>
-        <filter id="shade-blur" x="-20%" y="-20%" width="140%" height="140%" filterUnits="userSpaceOnUse"><feGaussianBlur stdDeviation="1.2"/></filter>
+        <filter id="shade-blur" x="-20%" y="-20%" width="140%" height="140%" filterUnits="userSpaceOnUse"><feGaussianBlur id="shadow-softness" stdDeviation="1.2"/></filter>
       </defs>
       <rect width="100%" height="100%" fill="#182930"/><rect width="100%" height="100%" fill="url(#grid)"/>
       ${image ? `<image href="${escape(image)}" width="100%" height="100%" preserveAspectRatio="none"/>` : ''}
+      <rect id="sunlight-tint" width="100%" height="100%" fill="#ffc677" opacity="0"/>
+      <rect id="cloud-tint" width="100%" height="100%" fill="#506c87" opacity="0"/>
       <g id="night" opacity="0"><rect width="100%" height="100%" fill="#071627"/></g>
       ${this.config.objects.filter(object => object.kind === 'solar').map(object =>
         `<rect ${arrayRect(object, height)}
@@ -407,7 +538,7 @@ class SolarShadeFlowCard extends HTMLElement {
     </svg>` : ''}${interactive ? `<div class="flow-details" id="flow-details" hidden role="region" aria-label="Flow details">
       <strong data-flow-direction></strong><p data-flow-power></p>
       <button type="button" data-dismiss-flow aria-label="Close flow details">×</button>
-    </div>` : ''}</ha-card>`;
+    </div>` : ''}${this.config.cloud?.show_status ? '<output class="cloud-status" hidden></output>' : ''}</ha-card>`;
     const blur = this.shadowRoot.querySelector('#shade-blur');
     Object.entries({ x: -30, y: -30, width: width + 60, height: height + 60 })
       .forEach(([key, value]) => blur.setAttribute(key, value));
@@ -512,6 +643,7 @@ class SolarShadeFlowCard extends HTMLElement {
       this.shadowRoot.querySelector('#night').setAttribute('opacity',
         Number.isFinite(sun?.elevation) ? clamp((4 - sun.elevation) / 20, 0, .5) : 0);
     }
+    this.updateCloudLighting(sun);
     this.shadowRoot.querySelectorAll('[data-object]').forEach(node => {
       const object = this.config.objects[node.dataset.object];
       const state = states[object.entity];
@@ -631,6 +763,7 @@ class SolarShadeFlowEditor extends HTMLElement {
     this.photoStatus = '';
     this.previewDate = '';
     this.previewTime = '12:00';
+    this.previewCloud = null;
   }
 
   setConfig(config) {
@@ -840,6 +973,9 @@ class SolarShadeFlowEditor extends HTMLElement {
         </label>
         <button data-action="live">Live sun</button>
       </div>
+      <label class="wide">Cloudiness preview <span data-preview-cloud></span>
+        <input data-control="cloud" type="range" min="0" max="100" step="5" value="${this.previewCloud === null ? 0 : this.previewCloud * 100}">
+      </label>
       <p class="wide hint">Live shadows use Home Assistant’s Sun entity. The preview uses the Home Assistant location and your device’s time zone.</p>
     </fieldset>
     <div class="scene"><${cardType} data-editor-preview></${cardType}>
@@ -864,6 +1000,15 @@ class SolarShadeFlowEditor extends HTMLElement {
     <fieldset><legend>Flow display</legend>
       ${input('Minimum flow power (W)', 'minimum_flow_w', minimumFlowWatts(config), 'number', 'min="0" step="any" required')}
       <p class="wide hint">Flows below this power are dimmed in either direction. Enter 0 to highlight any nonzero flow.</p>
+    </fieldset>
+    <fieldset><legend>Cloud response</legend>
+      <label class="check wide"><input data-key="cloud-enabled" type="checkbox"${config.cloud?.enabled ? ' checked' : ''}>Adjust tint and shadow softness</label>
+      <label>Fallback weather<select data-key="cloud-weather">
+        ${option('', 'None', config.cloud?.weather_entity || '')}
+        ${[...new Set([config.cloud?.weather_entity, ...Object.keys(this._hass?.states ?? {}).filter(id => id.startsWith('weather.'))])]
+          .filter(Boolean).map(id => option(id, this._hass?.states?.[id]?.attributes?.friendly_name || id, config.cloud?.weather_entity)).join('')}
+      </select></label>
+      <p class="wide hint">Compares solar array power with recent output at a similar sun angle. Weather is used when solar readings are unreliable.</p>
     </fieldset>
     <fieldset><legend>Background image</legend>
       <div class="wide photo-actions">
@@ -966,6 +1111,10 @@ class SolarShadeFlowEditor extends HTMLElement {
       this.previewDate = event.target.value;
       this.updatePreview();
     });
+    this.shadowRoot.querySelector('[data-control="cloud"]').addEventListener('input', event => {
+      this.previewCloud = Number(event.target.value) / 100;
+      this.updatePreview();
+    });
     this.shadowRoot.querySelector('[data-control="time"]').addEventListener('input', event => {
       const minute = Number(event.target.value);
       this.previewTime = [Math.floor(minute / 60), minute % 60].map(n => String(n).padStart(2, '0')).join(':');
@@ -982,6 +1131,9 @@ class SolarShadeFlowEditor extends HTMLElement {
   updatePreview() {
     const coordinate = this._hass?.config ?? {};
     this.shadowRoot.querySelector('[data-preview-time]').textContent = this.previewDate ? this.previewTime : 'Live';
+    this.shadowRoot.querySelector('[data-preview-cloud]').textContent = this.previewCloud === null
+      ? 'Live' : Math.round(this.previewCloud * 100) + '%';
+    this.preview.previewCloud = this.previewCloud;
     this.preview.previewSun = this.previewDate ? sunPosition(
       new Date(`${this.previewDate}T${this.previewTime}`), coordinate.latitude, coordinate.longitude) : null;
   }
@@ -1287,6 +1439,13 @@ class SolarShadeFlowEditor extends HTMLElement {
       return;
     }
     const key = field.dataset.key;
+    if (key === 'cloud-enabled' || key === 'cloud-weather') {
+      const setting = key === 'cloud-enabled' ? { enabled: field.checked } : { weather_entity: field.value };
+      this.config.cloud = { ...this.config.cloud, ...setting };
+      this.render();
+      this.emit();
+      return;
+    }
     const target = ['image', 'aspect', 'width_m', 'north', 'show_north', 'length_units', 'minimum_flow_w'].includes(key)
       ? this.config : active;
     if (!target || (field.type === 'number' && field.value === '')) return;
@@ -1322,6 +1481,7 @@ class SolarShadeFlowEditor extends HTMLElement {
     }
     if (action === 'live') {
       this.previewDate = '';
+      this.previewCloud = null;
       this.render();
       return;
     }
