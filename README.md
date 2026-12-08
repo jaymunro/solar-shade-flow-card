@@ -21,7 +21,7 @@ Uploading a photo fills in its aspect ratio. If you know a shorter distance in t
 
 After setting the scale, the editor shows object positions and solar array width and height in metres. Positions measure from the image edges to the object's centre. Items stay anchored to the same spot on the image if you recalibrate the scale.
 
-Drag a solar badge to place it on or beside its array. Drag the panel area to move the array and badge together. Use **Centre badge on array** to reset the badge position. Badges widen and wrap to fit longer names.
+Drag a solar badge to place it on or beside its array. Connected flow lines follow the badge and keep any manual bends. Drag the panel area to move the array and badge together. Use **Centre badge on array** to reset the badge position. Badges widen and wrap to fit longer names.
 
 Click empty space to clear the current selection. Arrow keys move a focused object, badge or bend. Enter opens the selected object's controls.
 
