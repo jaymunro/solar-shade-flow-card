@@ -294,6 +294,8 @@ class SolarShadeFlowEditor extends HTMLElement {
     this.attachShadow({ mode: 'open' });
     this.active = null;
     this.draft = null;
+    this.calibration = null;
+    this.scaleStatus = '';
     this.photoStatus = '';
     this.previewDate = '';
     this.previewTime = '12:00';
@@ -326,6 +328,10 @@ class SolarShadeFlowEditor extends HTMLElement {
     const photo = imageUrl(config.image);
     const photoName = config.image_name ||
       (photo && !photo.startsWith('data:') && new URL(photo).pathname.split('/').at(-1)) || 'roof-photo';
+    const calibration = this.calibration;
+    const pointCount = calibration?.points.length ?? 0;
+    const scalePrompt = ['Click the first point on the photo.', 'Click the second point on the photo.',
+      'Enter the real distance between the two points.'][pointCount];
     const draft = this.draft;
     const nodeOptions = (current, exclude = '') => nodes
       .filter(node => node.id !== exclude)
@@ -382,6 +388,12 @@ class SolarShadeFlowEditor extends HTMLElement {
       :host{display:block;color:var(--primary-text-color,#ecf5f6);font:14px system-ui,sans-serif}
       .scene{position:relative}
       .handles{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+      .handles .canvas-hit{fill:transparent;pointer-events:all}
+      .handles .measurement-hit{cursor:crosshair}
+      .handles .measurement-line,.handles .measurement-point{fill:none;stroke:#f7cd77;stroke-width:3;vector-effect:non-scaling-stroke}
+      .handles .measurement-point{fill:#183444}
+      .scene-prompt{position:absolute;inset-block-start:8px;inset-inline-start:8px;margin:0;
+        color:#eef6fa;background:#102128ed;padding:5px 9px;border-radius:6px;pointer-events:none}
       .handles .flow-hit{pointer-events:stroke;cursor:pointer;fill:none;stroke:transparent;stroke-width:20;vector-effect:non-scaling-stroke}
       .handles .flow-hit:hover,.handles .flow-hit:focus-visible{stroke:#a8ddef45;outline:none}
       .handles .flow-highlight{fill:none;stroke:#f7cd77;stroke-width:3;stroke-linecap:round}
@@ -420,6 +432,7 @@ class SolarShadeFlowEditor extends HTMLElement {
     </style>
     <div class="scene"><${cardType}></${cardType}>
       <svg class="handles" viewBox="0 0 ${width} ${height}"${draft ? ' data-picking' : ''} aria-label="Select flows or move objects and bends"></svg>
+      ${calibration ? `<p class="scene-prompt" role="status">${scalePrompt}</p>` : ''}
     </div>
     <div class="toolbar">
       <select data-control="kind" aria-label="Object type">${Object.entries(kinds).map(([kind, title]) => option(kind, title)).join('')}</select>
@@ -446,12 +459,21 @@ class SolarShadeFlowEditor extends HTMLElement {
     </fieldset>
     <fieldset><legend>Background scale and orientation</legend>
       ${input('Image aspect ratio', 'aspect', Number(imageAspect(config).toFixed(3)), 'number', 'min=".5" max="5" step="any"')}
-      ${input('Real width (m)', 'width_m', config.width_m, 'number', 'min="1" max="2000" step=".1"')}
+      ${input('Real width (m)', 'width_m', Number(Number(config.width_m).toFixed(2)), 'number', 'min="1" max="2000" step="any"')}
       ${input('North direction (°)', 'north', northAngle(config), 'number', 'min="0" max="359" step="1"')}
       <label class="check wide"><input data-key="show_north" type="checkbox"${config.show_north ? ' checked' : ''}>Show north indicator on the card</label>
       <p class="wide hint">The image covers ${labels.format(config.width_m)} m wide by ${labels.format(config.width_m / imageAspect(config))} m high.
         Uploading a photo sets its aspect ratio.</p>
       <p class="wide hint">Measure north clockwise from the top of the photo. Use 0° for north at the top, or 90° for north at the right.</p>
+      <div class="wide photo-actions">
+        ${calibration ? `<button data-action="reset-scale">Redraw measurement</button>
+          <button data-action="cancel-scale">Cancel</button>` :
+          `<button data-action="measure-scale">Calibrate from two points</button>`}
+      </div>
+      ${pointCount === 2 ? `<label>Distance between points (m)
+        <input data-scale-distance type="number" inputmode="decimal" min=".01" step="any" required></label>
+        <button data-action="apply-scale">Apply scale</button>` : ''}
+      ${calibration || this.scaleStatus ? `<p class="wide hint" role="status" data-scale-status>${escape(this.scaleStatus || scalePrompt)}</p>` : ''}
     </fieldset>
     <fieldset><legend>Shadow preview</legend>
       <div class="wide preview-options">
@@ -474,11 +496,7 @@ class SolarShadeFlowEditor extends HTMLElement {
     svg.addEventListener('pointermove', event => this.moveDrag(event));
     svg.addEventListener('pointerup', event => this.endDrag(event));
     svg.addEventListener('pointercancel', event => this.endDrag(event));
-    svg.addEventListener('click', event => {
-      const object = event.target.closest('[data-handle]')?.dataset.handle;
-      if (object) this.selectObject(object);
-      else if (!this.draft) this.selectFlow(event.target.dataset.flowHit);
-    });
+    svg.addEventListener('click', event => this.selectAt(event));
     svg.addEventListener('keydown', event => {
       if (!this.draft && event.target.dataset.flowHit && ['Enter', ' '].includes(event.key)) {
         event.preventDefault();
@@ -495,6 +513,12 @@ class SolarShadeFlowEditor extends HTMLElement {
     });
     this.shadowRoot.querySelectorAll('[data-flow-endpoint]').forEach(field =>
       field.addEventListener('change', () => this.pickEndpoint(field.dataset.flowEndpoint, field.value)));
+    this.shadowRoot.querySelector('[data-scale-distance]')?.addEventListener('keydown', event => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        this.applyScale();
+      }
+    });
     this.shadowRoot.querySelector('[data-photo-input]').addEventListener('change', event => {
       const photo = event.target.files[0];
       if (photo) void this.uploadPhoto(photo);
@@ -563,6 +587,8 @@ class SolarShadeFlowEditor extends HTMLElement {
         this.config.image = source;
         this.config.image_name = file.name;
         this.config.aspect = Math.round(clamp(photo.naturalWidth / photo.naturalHeight, .5, 5) * 1000) / 1000;
+        this.calibration = null;
+        this.scaleStatus = '';
         this.photoStatus = 'Background set to ' + file.name + '.';
         changed = true;
       } else this.photoStatus = '';
@@ -579,7 +605,16 @@ class SolarShadeFlowEditor extends HTMLElement {
 
   paintHandles() {
     const scene = sceneSize(this.config);
-    const { height } = scene;
+    const { width, height } = scene;
+    const overlay = this.shadowRoot.querySelector('.handles');
+    const background = `<rect class="canvas-hit${this.calibration ? ' measurement-hit' : ''}" width="${width}" height="${height}"/>`;
+    if (this.calibration) {
+      const points = this.calibration.points.map(point => [point.x * width, point.y * height]);
+      const line = points.length === 2 ? `<path class="measurement-line" d="M ${points[0].join(' ')} L ${points[1].join(' ')}"/>` : '';
+      overlay.innerHTML = background + line + points.map(([x, y]) =>
+        `<circle class="measurement-point" cx="${x}" cy="${y}" r="7"/>`).join('');
+      return;
+    }
     const { objects, flows } = this.config;
     const activeFlow = flows.find(flow => flow.id === this.active);
     const flowTargets = flows.map(flow => {
@@ -608,12 +643,67 @@ class SolarShadeFlowEditor extends HTMLElement {
         aria-label="Select or move ${escape(caption)}" aria-pressed="${active}"${active ? ' data-current' : ''}
         ${source ? 'data-origin' : ''}>${shape}</g>`;
     };
-    this.shadowRoot.querySelector('.handles').innerHTML = flowTargets +
+    overlay.innerHTML = background + flowTargets +
       objects.filter(object => object.kind === 'solar').map(objectTarget).join('') +
       objects.filter(object => object.kind !== 'solar').map(objectTarget).join('') +
       (activeFlow?.bends ?? []).map((bend, index) => `<circle class="bend-hit" data-handle="bend:${index}"
         cx="${bend.x * 10}" cy="${bend.y * height / 100}" r="9" tabindex="0" role="button"
         aria-label="Move bend ${index + 1}"/>`).join('');
+  }
+
+  selectAt(event) {
+    if (this.calibration) {
+      this.pickScalePoint(event);
+      return;
+    }
+    const object = event.target.closest('[data-handle]')?.dataset.handle;
+    if (object) this.selectObject(object);
+    else if (event.target.dataset.flowHit) {
+      if (!this.draft) this.selectFlow(event.target.dataset.flowHit);
+    } else if (this.active || this.draft) {
+      this.active = null;
+      this.draft = null;
+      this.render();
+    }
+  }
+
+  pickScalePoint(event) {
+    const points = this.calibration.points;
+    if (points.length === 2) return;
+    const box = event.currentTarget.getBoundingClientRect();
+    if (box.width <= 0 || box.height <= 0) return;
+    const point = {
+      x: clamp((event.clientX - box.left) / box.width, 0, 1),
+      y: clamp((event.clientY - box.top) / box.height, 0, 1),
+    };
+    if (points[0] && Math.hypot((point.x - points[0].x) * box.width, (point.y - points[0].y) * box.height) < 3) {
+      this.scaleStatus = 'Choose a second point farther from the first.';
+      this.render();
+      return;
+    }
+    points.push(point);
+    this.scaleStatus = '';
+    this.render();
+    this.shadowRoot.querySelector('[data-scale-distance]')?.focus();
+  }
+
+  applyScale() {
+    if (this.calibration?.points.length !== 2) return;
+    const field = this.shadowRoot.querySelector('[data-scale-distance]');
+    if (!field.reportValidity()) return;
+    const [first, second] = this.calibration.points;
+    const fractionOfWidth = Math.hypot(second.x - first.x, (second.y - first.y) / imageAspect(this.config));
+    const width = Number(field.value) / fractionOfWidth;
+    if (!Number.isFinite(width) || width < 1 || width > 2000) {
+      this.shadowRoot.querySelector('[data-scale-status]').textContent =
+        'The calculated full image width is outside the supported range of 1 to 2,000 m. Check the points and distance.';
+      return;
+    }
+    this.config.width_m = width;
+    this.calibration = null;
+    this.scaleStatus = 'Scale set. The full image is ' + labels.format(width) + ' m wide.';
+    this.render();
+    this.emit();
   }
 
   selectObject(key, focus = false) {
@@ -741,7 +831,9 @@ class SolarShadeFlowEditor extends HTMLElement {
       delete this.config.image_name;
       this.photoStatus = '';
       this.photoError = false;
+      this.calibration = null;
     }
+    if (['image', 'aspect', 'width_m'].includes(key)) this.scaleStatus = '';
     this.render();
     this.emit();
   }
@@ -756,6 +848,24 @@ class SolarShadeFlowEditor extends HTMLElement {
     }
     if (action === 'upload') {
       this.shadowRoot.querySelector('[data-photo-input]').click();
+      return;
+    }
+    if (action === 'measure-scale' || action === 'reset-scale') {
+      this.calibration = { points: [] };
+      this.scaleStatus = '';
+      this.draft = null;
+      this.render();
+      this.shadowRoot.querySelector('.scene').scrollIntoView({ block: 'center' });
+      return;
+    }
+    if (action === 'cancel-scale') {
+      this.calibration = null;
+      this.scaleStatus = '';
+      this.render();
+      return;
+    }
+    if (action === 'apply-scale') {
+      this.applyScale();
       return;
     }
     if (action === 'cancel-flow') {
