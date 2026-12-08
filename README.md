@@ -15,7 +15,9 @@ Open `demo.html` in a browser. It comes with a fictional roof and test readings.
 
 Use **Upload photo** to choose a JPEG, PNG or GIF. Home Assistant stores the original in its image store, and the card saves a reference to it. **Download photo** saves the source image without the card's overlays. The standalone demo keeps the uploaded image in memory for the open demo session. An image URL such as `/local/my-roof.jpg` also works.
 
-Under **Background scale and orientation**, set the real width shown and the direction of north. Use 0° for north at the top of the image, or 90° for north at the right. Uploading a photo fills in its aspect ratio. Arrow keys move a focused object or bend. Enter opens the selected object's controls.
+Under **Background scale and orientation**, set the real width shown and the direction of north. Use 0° for north at the top of the image, or 90° for north at the right. **Show north indicator on the card** adds an arrow using the same direction as the shadow model.
+
+Uploading a photo fills in its aspect ratio. The card uses that ratio to preserve the image proportions and calculate the corresponding height from its real width. Arrow keys move a focused object or bend. Enter opens the selected object's controls.
 
 Click or tap a flow line to select it in the editor, or focus it and press Enter. To route it along the grid, turn on **Horizontal and vertical only**. Both routing modes use rounded bends.
 
