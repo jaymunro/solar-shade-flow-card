@@ -64,13 +64,14 @@ function measureText(text, size = 16, weight = 600) {
 }
 
 const objectTitle = object => object?.label || kinds[object?.kind] || object?.kind || 'Reading';
-const separateChargeLevel = object =>
-  object.kind === 'battery' && object.entity && object.secondary_entity && object.entity !== object.secondary_entity;
+const chargeMeterSpace = 32;
+const chargeMeterFillHeight = 24;
+const hasChargeMeter = object => object.kind === 'battery' && Boolean(object.secondary_entity);
 
 function badgeLayout(object, { width, height }) {
   const title = objectTitle(object);
   const text = title.trim().replace(/\s+/g, ' ');
-  const chargeSpace = separateChargeLevel(object) ? 36 : 0;
+  const chargeSpace = hasChargeMeter(object) ? chargeMeterSpace : 0;
   const badgeWidth = clamp(Math.ceil(measureText(text)) + 20 + chargeSpace, object.secondary_entity ? 150 : 132, 240);
   const available = badgeWidth - 20 - chargeSpace;
   const lines = [];
@@ -336,8 +337,11 @@ class SolarShadeFlowCard extends HTMLElement {
       .label{font-size:16px;fill:#eef6fa;font-weight:600}
       .reading{font-size:20px;fill:white;font-weight:700;font-variant-numeric:tabular-nums}
       .reading[data-multiple]{font-size:16px}
-      .charge-action{fill:#27453e;stroke:#8de2b8}
-      .charge-icon{fill:#e8fcf2;font-size:20px;font-weight:700}
+      .charge-hit{fill:transparent}
+      .charge-outline{fill:none;stroke:#8de2b8;stroke-width:1.5}
+      .charge-terminal,.charge-fill{fill:#8de2b8}
+      .charge-meter[data-unavailable] .charge-outline{stroke-dasharray:2 2;opacity:.6}
+      .charge-meter[data-unavailable] .charge-terminal{opacity:.6}
       .flow-details{position:absolute;z-index:1;box-sizing:border-box;width:min(17rem,calc(100% - 16px));
         max-height:calc(100% - 16px);overflow:auto;
         padding:8px 36px 8px 11px;border:1px solid #a8ddef;border-radius:8px;background:#112229;color:#eef6fa;
@@ -370,21 +374,28 @@ class SolarShadeFlowCard extends HTMLElement {
         }
         const badge = badgeLayout(object, { width, height });
         const entity = object.entity || object.secondary_entity;
-        const charge = separateChargeLevel(object);
-        const chargeX = badge.width / 2 - 21;
-        const chargeY = 15 - badge.height / 2;
+        const charge = hasChargeMeter(object);
+        const chargeAction = interactive && charge;
+        const textX = charge ? -chargeMeterSpace / 2 : 0;
         return `<g transform="translate(${badge.x} ${badge.y})">
           <title>${escape(badge.title)}</title>
           <rect ${badgeRect(badge, 0, 0)} fill="#112229" stroke="${color}"
             ${interactive && entity ? `data-entity-object="${index}" role="button" tabindex="0"
               aria-label="${escape(`Show ${badge.title} entity details`)}"` : ''}/>
           <text class="label">${badge.lines.map((line, row) =>
-            `<tspan x="${charge ? -18 : 0}" y="${20 - badge.height / 2 + row * 17}">${escape(line)}</tspan>`).join('')}</text>
-          <text class="reading" data-object="${index}" data-available-width="${badge.width - 20}" y="${badge.height / 2 - 8}">—</text>
-          ${charge ? `<rect class="charge-action" x="${chargeX - 17}" y="${chargeY - 12}" width="34" height="24" rx="5"
-            ${interactive ? `data-entity-object="${index}" data-charge-details role="button" tabindex="0"
-              aria-label="${escape(`Show ${badge.title} charge level history`)}"` : ''}/>
-            <text class="charge-icon" x="${chargeX}" y="${chargeY + 7}">%</text>` : ''}</g>`;
+            `<tspan x="${textX}" y="${20 - badge.height / 2 + row * 17}">${escape(line)}</tspan>`).join('')}</text>
+          <text class="reading" data-object="${index}" data-available-width="${badge.width - 20 + textX * 2}" x="${textX}" y="${badge.height / 2 - 8}">—</text>
+          ${charge ? `<g class="charge-meter" transform="translate(${badge.width / 2 - chargeMeterSpace / 2} 0)"
+            data-unavailable>
+            <g pointer-events="none" aria-hidden="true">
+              <rect class="charge-terminal" x="-3.5" y="-18" width="7" height="5" rx="1.5"/>
+              <rect class="charge-outline" x="-8" y="-14" width="16" height="28" rx="3"/>
+              <rect class="charge-fill" x="-6" y="12" width="12" height="0" rx="1"/>
+            </g>
+            ${chargeAction ? `<rect class="charge-hit" x="-14" y="-22" width="28" height="44" rx="4"
+              data-entity-object="${index}" data-charge-details role="button" tabindex="0"
+              aria-label="${escape(`Show ${badge.title} charge level history`)}"/>` : ''}
+          </g>` : ''}</g>`;
       }).join('')}
       ${!this.config.objects.length ? '<text class="label" x="50%" y="50%">Add objects in the card editor</text>' : ''}
     </svg>${this.config.show_north ? `<svg class="north-indicator" viewBox="0 0 44 52" role="img" aria-label="North">
@@ -505,6 +516,18 @@ class SolarShadeFlowCard extends HTMLElement {
       const object = this.config.objects[node.dataset.object];
       const state = states[object.entity];
       const extra = states[object.secondary_entity];
+      const meter = node.parentElement.querySelector('.charge-meter');
+      if (meter) {
+        const charge = extra?.state?.trim() ? Number(extra.state) : NaN;
+        const available = Number.isFinite(charge);
+        meter.toggleAttribute('data-unavailable', !available);
+        const fill = meter.querySelector('.charge-fill');
+        const height = available ? chargeMeterFillHeight * clamp(charge, 0, 100) / 100 : 0;
+        if (fill.getAttribute('height') !== String(height)) {
+          fill.setAttribute('height', height);
+          fill.setAttribute('y', 12 - height);
+        }
+      }
       const format = reading => this._hass?.formatEntityState?.(reading) ??
         `${reading.state} ${reading.attributes?.unit_of_measurement ?? ''}`.trim();
       const watts = powerInWatts(state);
