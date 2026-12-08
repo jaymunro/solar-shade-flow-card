@@ -7,7 +7,7 @@ const colors = {
   solar: '#f5cf75', battery: '#8de2b8', grid: '#8acafa', house: '#f1f6fc',
   load: '#c5b2f8', chimney: '#c2b3a2', flue: '#c2b3a2',
 };
-const defaults = { image: '', aspect: 1.67, width_m: 20, north: 0, objects: [], flows: [] };
+const defaults = { image: '', aspect: 1.67, width_m: 20, north: 0, show_north: false, objects: [], flows: [] };
 const shadeObject = kind => kind === 'chimney' || kind === 'flue';
 const escape = value => String(value ?? '').replace(/[&<>"']/g,
   character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
@@ -16,6 +16,8 @@ const radians = degrees => degrees * Math.PI / 180;
 const degrees = value => value * 180 / Math.PI;
 const id = () => crypto.randomUUID();
 const labels = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+const imageAspect = config => clamp(Number(config.aspect) || defaults.aspect, 0.5, 5);
+const northAngle = config => ((Number(config.north) || 0) % 360 + 360) % 360 || 0;
 const photoTypes = ['image/jpeg', 'image/png', 'image/gif'];
 const photoAccept = photoTypes.join(',');
 const arrayRect = (object, sceneHeight) =>
@@ -23,7 +25,7 @@ const arrayRect = (object, sceneHeight) =>
     width="${object.size_x * 10}" height="${object.size_y * sceneHeight / 100}" rx="4"`;
 
 function sceneSize(config) {
-  return { width: 1000, height: 1000 / clamp(Number(config.aspect) || 1.67, 0.5, 5) };
+  return { width: 1000, height: 1000 / imageAspect(config) };
 }
 
 function imageUrl(value) {
@@ -48,7 +50,7 @@ function powerInWatts(state) {
 function shadowMarkup(object, config, sun, height) {
   if (!Number.isFinite(sun?.elevation) || !Number.isFinite(sun?.azimuth) || sun.elevation <= 0) return '';
   const scale = 1000 / Math.max(1, Number(config.width_m) || 20);
-  const direction = radians(sun.azimuth - Number(config.north || 0));
+  const direction = radians(sun.azimuth - northAngle(config));
   const offset = z => Math.min(2400, scale * z / Math.tan(radians(sun.elevation)));
   const x = object.x * 10;
   const y = object.y * height / 100;
@@ -178,8 +180,11 @@ class SolarShadeFlowCard extends HTMLElement {
     const paths = this.config.flows.map(flow => flowPath(flow, this.config.objects, { width, height }));
     this.shadowRoot.innerHTML = `<style>
       :host{display:block}
-      ha-card{display:block;overflow:hidden;border-radius:var(--ha-card-border-radius,14px);background:#15232a}
+      ha-card{position:relative;display:block;overflow:hidden;border-radius:var(--ha-card-border-radius,14px);background:#15232a}
       svg{display:block;width:100%;height:auto;user-select:none}
+      .north-indicator{position:absolute;inset-block-start:8px;inset-inline-end:8px;
+        width:clamp(34px,8%,54px);pointer-events:none}
+      .north-indicator text{font-size:10px;font-weight:700;fill:#eef6fa}
       text{font-family:system-ui,sans-serif;text-anchor:middle;pointer-events:none}
       .flow-base{fill:none;stroke:#91a9b855;stroke-width:5;stroke-linecap:round;stroke-linejoin:round}
       .flow-pulse{fill:none;stroke:#a8ddef;stroke-width:4;stroke-dasharray:7 23;stroke-linecap:round;opacity:0}
@@ -212,7 +217,13 @@ class SolarShadeFlowCard extends HTMLElement {
           <text class="reading" data-object="${index}" y="18">—</text></g>`;
       }).join('')}
       ${!this.config.objects.length ? '<text class="label" x="50%" y="50%">Add objects in the card editor</text>' : ''}
-    </svg></ha-card>`;
+    </svg>${this.config.show_north ? `<svg class="north-indicator" viewBox="0 0 44 52" role="img" aria-label="North">
+      <rect x="1" y="1" width="42" height="50" rx="11" fill="#102128" fill-opacity=".92" stroke="#8fa5b0"/>
+      <g data-north-arrow transform="rotate(${northAngle(this.config)} 22 21)">
+        <path d="M22 7 30 31 22 26 14 31Z" fill="#f7cd77"/>
+      </g>
+      <text x="22" y="44">N</text>
+    </svg>` : ''}</ha-card>`;
     const blur = this.shadowRoot.querySelector('#shade-blur');
     Object.entries({ x: -30, y: -30, width: width + 60, height: height + 60 })
       .forEach(([key, value]) => blur.setAttribute(key, value));
@@ -385,13 +396,16 @@ class SolarShadeFlowEditor extends HTMLElement {
       .handles .bend-hit{pointer-events:auto;cursor:grab;fill:#f7cd77;stroke:#20333a;stroke-width:3}
       .handles .bend-hit:focus-visible{stroke:white}
       fieldset{min-width:0;padding:10px 12px 12px;border:1px solid var(--divider-color,#47616b);
-        border-radius:9px;margin:13px 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:9px}
+        border-radius:9px;margin:13px 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:10px}
       legend{font-weight:700;padding:0 5px}
-      label{display:grid;gap:4px;min-width:0}
+      label{display:grid;grid-template-columns:minmax(0,1fr);align-content:end;gap:4px;min-width:0;overflow-wrap:anywhere}
+      label>input,label>select{width:100%;min-width:0}
       .wide{grid-column:1/-1}
-      .check{display:flex;align-items:center}
+      .check{display:flex;align-items:center;align-self:center}
+      .check>input{flex:none;width:auto}
       input,select,button,.download{box-sizing:border-box;min-height:34px;max-width:100%;border:1px solid var(--divider-color,#47616b);border-radius:6px;
         background:var(--card-background-color,#1b3139);color:inherit;padding:5px 8px;font:inherit}
+      fieldset>button{align-self:end;justify-self:start;white-space:normal}
       .download{display:inline-flex;align-items:center;text-decoration:none}
       input[type="checkbox"]{min-height:0}
       button{cursor:pointer}
@@ -431,10 +445,13 @@ class SolarShadeFlowEditor extends HTMLElement {
       <div class="wide">${input('Image URL (optional)', 'image', config.image?.startsWith('data:') ? '' : config.image, 'text', this.photoBusy ? 'disabled' : '')}</div>
     </fieldset>
     <fieldset><legend>Background scale and orientation</legend>
-      ${input('Image aspect ratio (width ÷ height)', 'aspect', config.aspect, 'number', 'min=".5" max="5" step="any"')}
-      ${input('Real width shown (metres)', 'width_m', config.width_m, 'number', 'min="1" max="2000" step=".1"')}
-      ${input('Direction of north on the image (°)', 'north', config.north, 'number', 'min="0" max="359" step="1"')}
-      <p class="wide hint">Measured clockwise from the top of the photo. Use 0° for north at the top, or 90° for north at the right.</p>
+      ${input('Image aspect ratio', 'aspect', Number(imageAspect(config).toFixed(3)), 'number', 'min=".5" max="5" step="any"')}
+      ${input('Real width (m)', 'width_m', config.width_m, 'number', 'min="1" max="2000" step=".1"')}
+      ${input('North direction (°)', 'north', northAngle(config), 'number', 'min="0" max="359" step="1"')}
+      <label class="check wide"><input data-key="show_north" type="checkbox"${config.show_north ? ' checked' : ''}>Show north indicator on the card</label>
+      <p class="wide hint">The image covers ${labels.format(config.width_m)} m wide by ${labels.format(config.width_m / imageAspect(config))} m high.
+        Uploading a photo sets its aspect ratio.</p>
+      <p class="wide hint">Measure north clockwise from the top of the photo. Use 0° for north at the top, or 90° for north at the right.</p>
     </fieldset>
     <fieldset><legend>Shadow preview</legend>
       <div class="wide preview-options">
@@ -712,7 +729,7 @@ class SolarShadeFlowEditor extends HTMLElement {
       return;
     }
     const key = field.dataset.key;
-    const target = ['image', 'aspect', 'width_m', 'north'].includes(key) ? this.config : active;
+    const target = ['image', 'aspect', 'width_m', 'north', 'show_north'].includes(key) ? this.config : active;
     if (!target || (field.type === 'number' && field.value === '')) return;
     if ((key === 'from' && field.value === target.to) || (key === 'to' && field.value === target.from)) {
       this.render();
