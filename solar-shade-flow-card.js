@@ -295,16 +295,25 @@ const option = (value, title, selected) =>
 const input = (label, name, value, type = 'text', extra = '') =>
   `<label>${escape(label)}<input data-key="${name}" type="${type}" value="${escape(value)}" ${extra}></label>`;
 
-function entityChoices(states, kind, current, search = '') {
+function matchesEntityField(key, attributes, kind, filtered) {
+  const { device_class: deviceClass, unit_of_measurement: unit, friendly_name: name } = attributes ?? {};
+  const hasPowerUnit = powerUnits.has(unit);
+  if (kind === 'flow') return hasPowerUnit;
+  if (!/^(sensor|number|input_number)\./.test(key)) return false;
+  if (!filtered) return true;
+  if (kind === 'power') return deviceClass === 'power' || hasPowerUnit;
+  return deviceClass === 'battery' ||
+    (unit === '%' && !deviceClass && /(?:^|[^a-z0-9])(?:battery|charge|soc|powerwall)(?:$|[^a-z0-9])/i.test(key + ' ' + (name ?? '')));
+}
+
+function entityChoices(states, kind, current, search = '', filtered = true) {
   const tokens = search.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
   const title = key => {
     const name = states[key]?.attributes?.friendly_name;
     return name && name !== key ? name + ' · ' + key : key;
   };
   const matches = Object.keys(states).filter(key => {
-    const allowed = kind === 'power'
-      ? powerUnits.has(states[key]?.attributes?.unit_of_measurement)
-      : /^(sensor|number|input_number)\./.test(key);
+    const allowed = matchesEntityField(key, states[key]?.attributes, kind, filtered);
     if (!allowed || key === current) return false;
     const label = title(key).toLocaleLowerCase();
     return tokens.every(token => label.includes(token));
@@ -313,9 +322,13 @@ function entityChoices(states, kind, current, search = '') {
   const options = option('', 'Choose an entity', current || '') +
     (current ? option(current, title(current), current) : '') +
     visible.map(item => option(item.key, item.label, current)).join('');
-  const status = matches.length > entityPageSize
-    ? `Showing ${entityPageSize} of ${matches.length} results. Type to narrow the list.`
-    : tokens.length && !matches.length ? (current ? 'No additional entities match.' : 'No matching entities.') : '';
+  let status = '';
+  if (matches.length > entityPageSize) {
+    status = `Showing ${entityPageSize} of ${matches.length} results. Type to narrow the list.`;
+  } else if (!matches.length) {
+    status = current ? 'No other readings match.' : 'No readings match.';
+    if (filtered && kind !== 'flow') status += ' Clear the filter to see other readings.';
+  }
   return { options, status };
 }
 
@@ -326,6 +339,7 @@ class SolarShadeFlowEditor extends HTMLElement {
     this.active = null;
     this.draft = null;
     this.calibration = null;
+    this.unfilteredEntities = new Set();
     this.scaleStatus = '';
     this.photoStatus = '';
     this.previewDate = '';
@@ -375,12 +389,15 @@ class SolarShadeFlowEditor extends HTMLElement {
     const instruction = pickOrigin
       ? 'Choose where the flow from ' + (pickOrigin.label || kinds[pickOrigin.kind]) + ' goes.'
       : 'Choose where the flow starts.';
-    const entity = (label, name, current) => {
-      const kind = activeFlow ? 'power' : 'reading';
-      const { options, status } = entityChoices(this._hass?.states ?? {}, kind, current);
-      return `<div class="entity-choice">
-        <label>${label}<input data-entity-search="${kind}" type="search" placeholder="Search by name or ID"
+    const entity = (label, name, current, kind) => {
+      const filterKey = active.id + '/' + name;
+      const filtered = !this.unfilteredEntities.has(filterKey);
+      const { options, status } = entityChoices(this._hass?.states ?? {}, kind, current, '', filtered);
+      const filterLabel = kind === 'charge' ? 'Charge level only' : 'Power readings only';
+      return `<div class="entity-choice" data-entity-kind="${kind}" data-entity-filter-key="${escape(filterKey)}">
+        <label>${label}<input data-entity-search type="search" placeholder="Search by name or ID"
           aria-label="Search ${label.toLowerCase()}" autocomplete="off"></label>
+        ${kind === 'flow' ? '' : `<label class="check"><input data-entity-filter type="checkbox"${filtered ? ' checked' : ''}>${filterLabel}</label>`}
         <select data-key="${name}" aria-label="${label}">${options}</select>
         <p class="hint" role="status" data-entity-results${status ? '' : ' hidden'}>${status}</p>
       </div>`;
@@ -408,15 +425,15 @@ class SolarShadeFlowEditor extends HTMLElement {
           input('Cap height (m)', 'cap_height_m', activeObject.cap_height_m, 'number', 'min="0" max="30" step=".05"'),
         ] : []),
       ] : [
-        entity('Reading entity', 'entity', activeObject.entity),
-        ...(activeObject.kind === 'battery' ? [entity('Charge level entity', 'secondary_entity', activeObject.secondary_entity)] : []),
+        entity('Reading entity', 'entity', activeObject.entity, 'power'),
+        ...(activeObject.kind === 'battery' ? [entity('Charge level entity', 'secondary_entity', activeObject.secondary_entity, 'charge')] : []),
         ...(activeObject.kind === 'solar' ? [
           metreInput('Array width (m)', 'size_x', .01),
           metreInput('Array height (m)', 'size_y', .01),
         ] : []),
       ]),
     ].join('') : activeFlow ? [
-      endpoint('From', 'from'), endpoint('To', 'to'), entity('Power entity', 'entity', activeFlow.entity),
+      endpoint('From', 'from'), endpoint('To', 'to'), entity('Power entity', 'entity', activeFlow.entity, 'flow'),
       `<label class="check"><input data-key="orthogonal" type="checkbox"${activeFlow.orthogonal ? ' checked' : ''}>Horizontal and vertical only</label>`,
       `<label class="check"><input data-key="reverse" type="checkbox"${activeFlow.reverse ? ' checked' : ''}>Reverse positive direction</label>`,
       '<button data-action="bend">Add bend</button>',
@@ -556,17 +573,26 @@ class SolarShadeFlowEditor extends HTMLElement {
       button.addEventListener('click', () => this.act(button.dataset.action)));
     this.shadowRoot.querySelectorAll('input[data-key],select[data-key]').forEach(field =>
       field.addEventListener('change', () => this.change(field, active)));
-    this.shadowRoot.querySelectorAll('[data-entity-search]').forEach(field =>
-      field.addEventListener('input', () => {
-        const container = field.closest('.entity-choice');
-        const select = container.querySelector('select');
-        const results = container.querySelector('[data-entity-results]');
+    this.shadowRoot.querySelectorAll('.entity-choice').forEach(container => {
+      const search = container.querySelector('[data-entity-search]');
+      const filter = container.querySelector('[data-entity-filter]');
+      const select = container.querySelector('select');
+      const results = container.querySelector('[data-entity-results]');
+      const update = () => {
         const { options, status } = entityChoices(
-          this._hass?.states ?? {}, field.dataset.entitySearch, select.value, field.value);
+          this._hass?.states ?? {}, container.dataset.entityKind, select.value, search.value, filter?.checked ?? true);
         select.innerHTML = options;
         results.textContent = status;
         results.hidden = !status;
-      }));
+      };
+      search.addEventListener('input', update);
+      filter?.addEventListener('change', () => {
+        const key = container.dataset.entityFilterKey;
+        if (filter.checked) this.unfilteredEntities.delete(key);
+        else this.unfilteredEntities.add(key);
+        update();
+      });
+    });
     this.shadowRoot.querySelector('[data-control="selection"]')?.addEventListener('change', event => {
       this.active = event.target.value || null;
       this.render();
