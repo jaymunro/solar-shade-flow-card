@@ -16,6 +16,11 @@ const radians = degrees => degrees * Math.PI / 180;
 const degrees = value => value * 180 / Math.PI;
 const id = () => crypto.randomUUID();
 const labels = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+const photoTypes = ['image/jpeg', 'image/png', 'image/gif'];
+const photoAccept = photoTypes.join(',');
+const arrayRect = (object, sceneHeight) =>
+  `x="${object.x * 10 - object.size_x * 5}" y="${(object.y - object.size_y / 2) * sceneHeight / 100}"
+    width="${object.size_x * 10}" height="${object.size_y * sceneHeight / 100}" rx="4"`;
 
 function sceneSize(config) {
   return { width: 1000, height: 1000 / clamp(Number(config.aspect) || 1.67, 0.5, 5) };
@@ -23,6 +28,7 @@ function sceneSize(config) {
 
 function imageUrl(value) {
   if (!value) return '';
+  if (/^data:image\/(jpeg|png|gif);base64,/i.test(value)) return value;
   try {
     const url = new URL(value, document.baseURI);
     if (url.protocol === 'file:' && document.location.protocol === 'file:') return url.href;
@@ -190,8 +196,7 @@ class SolarShadeFlowCard extends HTMLElement {
       ${image ? `<image href="${escape(image)}" width="100%" height="100%" preserveAspectRatio="none"/>` : ''}
       <g id="night" opacity="0"><rect width="100%" height="100%" fill="#071627"/></g>
       ${this.config.objects.filter(object => object.kind === 'solar').map(object =>
-        `<rect x="${object.x * 10 - object.size_x * 5}" y="${(object.y - object.size_y / 2) * height / 100}"
-          width="${object.size_x * 10}" height="${object.size_y * height / 100}" rx="4"
+        `<rect ${arrayRect(object, height)}
           fill="#264955aa" stroke="#a4cfdd" stroke-width="2"/>`).join('')}
       <g id="shadows" fill="#10233c" opacity=".53" filter="url(#shade-blur)"></g>
       ${paths.map((path, index) => path ? `<path class="flow-base" d="${path}"/><path class="flow-pulse" data-flow="${index}" d="${path}"/>` : '').join('')}
@@ -277,6 +282,8 @@ class SolarShadeFlowEditor extends HTMLElement {
     super();
     this.attachShadow({ mode: 'open' });
     this.active = null;
+    this.draft = null;
+    this.photoStatus = '';
     this.previewDate = '';
     this.previewTime = '12:00';
   }
@@ -305,6 +312,17 @@ class SolarShadeFlowEditor extends HTMLElement {
     const activeFlow = config.flows.find(flow => flow.id === this.active);
     const active = activeObject ?? activeFlow;
     const nodes = config.objects.filter(object => !shadeObject(object.kind));
+    const photo = imageUrl(config.image);
+    const photoName = config.image_name ||
+      (photo && !photo.startsWith('data:') && new URL(photo).pathname.split('/').at(-1)) || 'roof-photo';
+    const draft = this.draft;
+    const nodeOptions = (current, exclude = '') => nodes
+      .filter(node => node.id !== exclude)
+      .map(node => option(node.id, node.label || kinds[node.kind], current)).join('');
+    const pickOrigin = nodes.find(node => node.id === draft?.from);
+    const instruction = pickOrigin
+      ? 'Choose where the flow from ' + (pickOrigin.label || kinds[pickOrigin.kind]) + ' goes.'
+      : 'Choose where the flow starts.';
     const entity = (label, name, current) => {
       const states = this._hass?.states ?? {};
       const candidates = Object.keys(states).filter(key => name === 'entity' && activeFlow
@@ -315,7 +333,7 @@ class SolarShadeFlowEditor extends HTMLElement {
         ${options.map(key => option(key, key, current)).join('')}</select></label>`;
     };
     const endpoint = (label, key) => `<label>${label}<select data-key="${key}">
-      ${nodes.map(node => option(node.id, node.label || kinds[node.kind], activeFlow[key])).join('')}</select></label>`;
+      ${nodeOptions(activeFlow[key], activeFlow[key === 'from' ? 'to' : 'from'])}</select></label>`;
     const flowName = flow => 'Flow · ' + [flow.from, flow.to]
       .map(key => nodes.find(node => node.id === key)?.label ?? '?').join(' → ');
     const size = 'min="1" max="100" step="1"';
@@ -356,48 +374,77 @@ class SolarShadeFlowEditor extends HTMLElement {
       .handles .flow-hit{pointer-events:stroke;cursor:pointer;fill:none;stroke:transparent;stroke-width:20;vector-effect:non-scaling-stroke}
       .handles .flow-hit:hover,.handles .flow-hit:focus-visible{stroke:#a8ddef45;outline:none}
       .handles .flow-highlight{fill:none;stroke:#f7cd77;stroke-width:3;stroke-linecap:round}
-      .handles circle{pointer-events:auto;cursor:grab;touch-action:none;fill:#183444;stroke:#b0dded;stroke-width:2}
-      .handles circle[data-current]{fill:#f7cd77;stroke:#20333a;stroke-width:3}
-      .handles circle:focus-visible{stroke:white;stroke-width:4;outline:none}
-      h3{font-size:15px;margin:12px 0 8px}
-      fieldset{padding:0;border:0;margin:12px 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:9px}
-      legend{font-weight:650;margin-bottom:7px}
+      .handles [data-handle]{touch-action:none;outline:none}
+      .object-hit rect,.object-hit circle{pointer-events:all;cursor:grab;fill:transparent;stroke:transparent;stroke-width:2}
+      .object-hit circle{stroke-width:16;vector-effect:non-scaling-stroke}
+      .object-hit:hover rect,.object-hit:focus-visible rect{stroke:#c1dfef;stroke-dasharray:5 4}
+      .object-hit:hover circle,.object-hit:focus-visible circle{fill:#c1dfef55}
+      .object-hit[data-current] rect,.object-hit[data-origin] rect{stroke:#f7cd77}
+      .object-hit[data-current] circle,.object-hit[data-origin] circle{fill:#f7cd7770}
+      .handles[data-picking] .object-hit rect,.handles[data-picking] .object-hit circle{cursor:crosshair}
+      .handles .bend-hit{pointer-events:auto;cursor:grab;fill:#f7cd77;stroke:#20333a;stroke-width:3}
+      .handles .bend-hit:focus-visible{stroke:white}
+      fieldset{min-width:0;padding:10px 12px 12px;border:1px solid var(--divider-color,#47616b);
+        border-radius:9px;margin:13px 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:9px}
+      legend{font-weight:700;padding:0 5px}
       label{display:grid;gap:4px;min-width:0}
       .wide{grid-column:1/-1}
       .check{display:flex;align-items:center}
-      input,select,button{box-sizing:border-box;min-height:34px;max-width:100%;border:1px solid var(--divider-color,#47616b);border-radius:6px;
+      input,select,button,.download{box-sizing:border-box;min-height:34px;max-width:100%;border:1px solid var(--divider-color,#47616b);border-radius:6px;
         background:var(--card-background-color,#1b3139);color:inherit;padding:5px 8px;font:inherit}
+      .download{display:inline-flex;align-items:center;text-decoration:none}
       input[type="checkbox"]{min-height:0}
       button{cursor:pointer}
       button:disabled{opacity:.5;cursor:default}
-      .toolbar{display:grid;grid-template-columns:minmax(135px,1fr) auto auto;gap:8px;margin:10px 0}
-      .toolbar select{min-width:0}
+      .toolbar,.photo-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+      .toolbar{margin:10px 0}
+      .toolbar select{min-width:135px;flex:1}
+      .hint{margin:0;color:var(--secondary-text-color,#c3d1d5);font-size:13px}
+      .error{color:var(--error-color,#ff9c9e)}
       .preview-options{display:flex;align-items:end;flex-wrap:wrap;gap:8px}
       .preview-options input{min-width:110px}
     </style>
     <div class="scene"><${cardType}></${cardType}>
-      <svg class="handles" viewBox="0 0 ${width} ${height}" aria-label="Select flows or move objects and bends"></svg>
+      <svg class="handles" viewBox="0 0 ${width} ${height}"${draft ? ' data-picking' : ''} aria-label="Select flows or move objects and bends"></svg>
     </div>
     <div class="toolbar">
       <select data-control="kind" aria-label="Object type">${Object.entries(kinds).map(([kind, title]) => option(kind, title)).join('')}</select>
-      <button data-action="object">Add object</button><button data-action="flow"${nodes.length < 2 ? ' disabled' : ''}>Add flow</button>
+      <button data-action="object">Add object</button><button data-action="flow"${nodes.length < 2 || draft ? ' disabled' : ''}>Add flow</button>
     </div>
-    <label>Selected item<select data-control="selection">${option('', 'Choose an item', this.active || '')}
-      ${choices.map(([key, title]) => option(key, title, this.active)).join('')}</select></label>
-    ${active ? `<fieldset><legend>${activeObject ? kinds[activeObject.kind] : 'Flow'}</legend>
-      ${fields}<button data-action="delete">Remove ${activeObject ? 'object' : 'flow'}</button></fieldset>` : ''}
-    <fieldset><legend>Background and scale</legend>
-      <div class="wide">${input('Background image URL', 'image', config.image)}</div>
-      ${input('Width ÷ height', 'aspect', config.aspect, 'number', 'min=".5" max="5" step=".01"')}
-      ${input('Width in metres', 'width_m', config.width_m, 'number', 'min="1" max="2000" step=".1"')}
-      ${input('North clockwise from top (°)', 'north', config.north, 'number', 'min="0" max="359" step="1"')}
+    ${draft ? `<fieldset><legend>Connect a flow</legend>
+      <p class="wide hint" role="status">${escape(instruction)} Click an object on the image or use the lists below.</p>
+      <label>From<select data-flow-endpoint="from">${option('', 'Choose start', draft.from)}${nodeOptions(draft.from, draft.to)}</select></label>
+      <label>To<select data-flow-endpoint="to">${option('', 'Choose destination', draft.to)}${nodeOptions(draft.to, draft.from)}</select></label>
+      <button data-action="cancel-flow">Cancel</button>
+    </fieldset>` : `<fieldset><legend>Selected item${activeObject ? ' · ' + kinds[activeObject.kind] : activeFlow ? ' · Flow' : ''}</legend>
+      <label class="wide">Choose an object or flow<select data-control="selection">${option('', 'Choose an item', this.active || '')}
+        ${choices.map(([key, title]) => option(key, title, this.active)).join('')}</select></label>
+      ${fields}${active ? `<button data-action="delete">Remove ${activeObject ? 'object' : 'flow'}</button>` : ''}
+    </fieldset>`}
+    <fieldset><legend>Background image</legend>
+      <div class="wide photo-actions">
+        <input data-photo-input type="file" aria-label="Choose a roof photo" accept="${photoAccept}" hidden>
+        <button data-action="upload"${this.photoBusy ? ' disabled' : ''}>Upload photo</button>
+        ${photo ? `<a class="download" href="${escape(photo)}" download="${escape(photoName)}" target="_blank" rel="noopener">Download photo</a>` : ''}
+      </div>
+      <p class="wide hint${this.photoError ? ' error' : ''}" role="status">${escape(this.photoStatus || (photo ? photoName : 'Choose a JPEG, PNG or GIF.'))}</p>
+      <div class="wide">${input('Image URL (optional)', 'image', config.image?.startsWith('data:') ? '' : config.image, 'text', this.photoBusy ? 'disabled' : '')}</div>
     </fieldset>
-    <div class="preview-options">
-      <label>Shadow preview date<input data-control="date" type="date" value="${escape(this.previewDate)}"></label>
-      <label>Time (local device)<input data-control="time" type="range" min="0" max="1439" step="1" aria-label="Time of day"></label>
-      <output data-preview-time></output>
-      <button data-action="live">Live sun</button>
-    </div>`;
+    <fieldset><legend>Background scale and orientation</legend>
+      ${input('Image aspect ratio (width ÷ height)', 'aspect', config.aspect, 'number', 'min=".5" max="5" step="any"')}
+      ${input('Real width shown (metres)', 'width_m', config.width_m, 'number', 'min="1" max="2000" step=".1"')}
+      ${input('Direction of north on the image (°)', 'north', config.north, 'number', 'min="0" max="359" step="1"')}
+      <p class="wide hint">Measured clockwise from the top of the photo. Use 0° for north at the top, or 90° for north at the right.</p>
+    </fieldset>
+    <fieldset><legend>Shadow preview</legend>
+      <div class="wide preview-options">
+        <label>Date<input data-control="date" type="date" value="${escape(this.previewDate)}"></label>
+        <label>Time (local device)<input data-control="time" type="range" min="0" max="1439" step="1" aria-label="Time of day"></label>
+        <output data-preview-time></output>
+        <button data-action="live">Live sun</button>
+      </div>
+      <p class="wide hint">Live shadows use Home Assistant’s Sun entity. The preview uses the Home Assistant location and your device’s time zone.</p>
+    </fieldset>`;
     this.preview = this.shadowRoot.querySelector(cardType);
     this.preview.hass = this._hass;
     this.preview.setConfig(config);
@@ -410,9 +457,13 @@ class SolarShadeFlowEditor extends HTMLElement {
     svg.addEventListener('pointermove', event => this.moveDrag(event));
     svg.addEventListener('pointerup', event => this.endDrag(event));
     svg.addEventListener('pointercancel', event => this.endDrag(event));
-    svg.addEventListener('click', event => this.selectFlow(event.target.dataset.flowHit));
+    svg.addEventListener('click', event => {
+      const object = event.target.closest('[data-handle]')?.dataset.handle;
+      if (object) this.selectObject(object);
+      else if (!this.draft) this.selectFlow(event.target.dataset.flowHit);
+    });
     svg.addEventListener('keydown', event => {
-      if (event.target.dataset.flowHit && ['Enter', ' '].includes(event.key)) {
+      if (!this.draft && event.target.dataset.flowHit && ['Enter', ' '].includes(event.key)) {
         event.preventDefault();
         this.selectFlow(event.target.dataset.flowHit, true);
       } else this.moveWithKeys(event);
@@ -421,9 +472,15 @@ class SolarShadeFlowEditor extends HTMLElement {
       button.addEventListener('click', () => this.act(button.dataset.action)));
     this.shadowRoot.querySelectorAll('input[data-key],select[data-key]').forEach(field =>
       field.addEventListener('change', () => this.change(field, active)));
-    this.shadowRoot.querySelector('[data-control="selection"]').addEventListener('change', event => {
+    this.shadowRoot.querySelector('[data-control="selection"]')?.addEventListener('change', event => {
       this.active = event.target.value || null;
       this.render();
+    });
+    this.shadowRoot.querySelectorAll('[data-flow-endpoint]').forEach(field =>
+      field.addEventListener('change', () => this.pickEndpoint(field.dataset.flowEndpoint, field.value)));
+    this.shadowRoot.querySelector('[data-photo-input]').addEventListener('change', event => {
+      const photo = event.target.files[0];
+      if (photo) void this.uploadPhoto(photo);
     });
     this.shadowRoot.querySelector('[data-control="date"]').addEventListener('change', event => {
       this.previewDate = event.target.value;
@@ -449,6 +506,60 @@ class SolarShadeFlowEditor extends HTMLElement {
       new Date(`${this.previewDate}T${this.previewTime}`), coordinate.latitude, coordinate.longitude) : null;
   }
 
+  async uploadPhoto(file) {
+    if (this.photoBusy) return;
+    if (!photoTypes.includes(file.type) || file.size > 10 * 1024 * 1024) {
+      this.photoError = true;
+      this.photoStatus = 'Choose a JPEG, PNG or GIF under 10 MB.';
+      this.render();
+      return;
+    }
+    this.photoBusy = true;
+    this.photoError = false;
+    this.photoStatus = 'Loading photo…';
+    this.render();
+    const previousImage = this.config.image;
+    const localUrl = URL.createObjectURL(file);
+    let changed = false;
+    try {
+      const photo = new Image();
+      photo.src = localUrl;
+      await photo.decode();
+      let source;
+      if (typeof this._hass?.fetchWithAuth === 'function') {
+        const body = new FormData();
+        body.append('file', file);
+        const response = await this._hass.fetchWithAuth('/api/image/upload', { method: 'POST', body });
+        if (!response.ok) throw Error(response.status === 413 ? 'The photo is too large.' : 'Home Assistant could not upload the photo.');
+        const image = await response.json();
+        if (!image.id) throw Error('Home Assistant did not return an image ID.');
+        source = '/api/image/serve/' + encodeURIComponent(image.id) + '/original';
+      } else {
+        source = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(Error('The photo could not be read.'));
+          reader.readAsDataURL(file);
+        });
+      }
+      if (this.config.image === previousImage) {
+        this.config.image = source;
+        this.config.image_name = file.name;
+        this.config.aspect = Math.round(clamp(photo.naturalWidth / photo.naturalHeight, .5, 5) * 1000) / 1000;
+        this.photoStatus = 'Background set to ' + file.name + '.';
+        changed = true;
+      } else this.photoStatus = '';
+    } catch (error) {
+      this.photoError = true;
+      this.photoStatus = error.message || 'The photo could not be loaded.';
+    } finally {
+      URL.revokeObjectURL(localUrl);
+      this.photoBusy = false;
+      this.render();
+    }
+    if (changed) this.emit();
+  }
+
   paintHandles() {
     const scene = sceneSize(this.config);
     const { height } = scene;
@@ -466,12 +577,54 @@ class SolarShadeFlowEditor extends HTMLElement {
         `<path class="flow-hit" data-flow-hit="${escape(flow.id)}" d="${path}" tabindex="0"
           role="button" aria-pressed="${active}" aria-label="Select flow from ${escape(labels)}"/>`;
     }).join('');
-    const handle = (object, key, text, current) => `<circle data-handle="${escape(key)}"
-      cx="${object.x * 10}" cy="${object.y * height / 100}" r="${current ? 9 : 7}"
-      tabindex="0" role="button" aria-label="${escape(text)}"${current ? ' data-current' : ''}/>`;
+    const objectTarget = object => {
+      const x = object.x * 10;
+      const y = object.y * height / 100;
+      const active = object.id === this.active;
+      const source = object.id === this.draft?.from;
+      const caption = object.label || kinds[object.kind];
+      const shape = shadeObject(object.kind)
+        ? `<circle cx="${x}" cy="${y}" r="${Math.max(5, (object.cap_diameter_m || object.diameter_m || .15) * 500 / this.config.width_m)}"/>`
+        : `${object.kind === 'solar' ? `<rect ${arrayRect(object, height)}/>` : ''}
+          <rect x="${x - 66}" y="${y - 26}" width="132" height="53" rx="9"/>`;
+      return `<g class="object-hit" data-handle="${escape(object.id)}" tabindex="0" role="button"
+        aria-label="Select or move ${escape(caption)}" aria-pressed="${active}"${active ? ' data-current' : ''}
+        ${source ? 'data-origin' : ''}>${shape}</g>`;
+    };
     this.shadowRoot.querySelector('.handles').innerHTML = flowTargets +
-      objects.map(object => handle(object, object.id, 'Move ' + (object.label || kinds[object.kind]), object.id === this.active)).join('') +
-      (activeFlow?.bends ?? []).map((bend, index) => handle(bend, 'bend:' + index, 'Move bend ' + (index + 1), true)).join('');
+      objects.filter(object => object.kind === 'solar').map(objectTarget).join('') +
+      objects.filter(object => object.kind !== 'solar').map(objectTarget).join('') +
+      (activeFlow?.bends ?? []).map((bend, index) => `<circle class="bend-hit" data-handle="bend:${index}"
+        cx="${bend.x * 10}" cy="${bend.y * height / 100}" r="9" tabindex="0" role="button"
+        aria-label="Move bend ${index + 1}"/>`).join('');
+  }
+
+  selectObject(key, focus = false) {
+    if (key.startsWith('bend:')) return;
+    if (this.draft) {
+      this.pickEndpoint(this.draft.from ? 'to' : 'from', key);
+      return;
+    }
+    this.active = key;
+    this.render();
+    if (focus) this.focusHandle(key);
+  }
+
+  pickEndpoint(key, value) {
+    const draft = this.draft;
+    if (!draft) return;
+    const object = this.config.objects.find(node => node.id === value);
+    const opposite = key === 'from' ? 'to' : 'from';
+    if (value && (!object || shadeObject(object.kind) || draft[opposite] === value)) return;
+    draft[key] = value;
+    if (draft.from && draft.to) {
+      const flow = { id: id(), ...draft, entity: '', bends: [] };
+      this.config.flows.push(flow);
+      this.active = flow.id;
+      this.draft = null;
+      this.render();
+      this.emit();
+    } else this.render();
   }
 
   selectFlow(key, focus = false) {
@@ -491,42 +644,52 @@ class SolarShadeFlowEditor extends HTMLElement {
   }
 
   startDrag(event) {
-    const key = event.target.dataset.handle;
-    if (!key || !this.pointFor(key)) return;
-    this.drag = { key, pointer: event.pointerId, moved: false };
+    const key = event.target.closest('[data-handle]')?.dataset.handle;
+    const point = key && this.pointFor(key);
+    if (!point || this.draft || event.button !== 0) return;
+    this.drag = { key, pointer: event.pointerId, moved: false, clientX: event.clientX, clientY: event.clientY,
+      x: point.x, y: point.y };
     event.currentTarget.setPointerCapture(event.pointerId);
   }
 
   moveDrag(event) {
     if (this.drag?.pointer !== event.pointerId) return;
+    const drag = this.drag;
+    const dx = event.clientX - drag.clientX;
+    const dy = event.clientY - drag.clientY;
+    if (!drag.moved && Math.hypot(dx, dy) < 3) return;
     const rect = event.currentTarget.getBoundingClientRect();
-    const point = this.pointFor(this.drag.key);
-    point.x = Math.round(clamp((event.clientX - rect.left) / rect.width * 100, 0, 100) * 10) / 10;
-    point.y = Math.round(clamp((event.clientY - rect.top) / rect.height * 100, 0, 100) * 10) / 10;
-    this.drag.moved = true;
+    const point = this.pointFor(drag.key);
+    point.x = Math.round(clamp(drag.x + dx / rect.width * 100, 0, 100) * 10) / 10;
+    point.y = Math.round(clamp(drag.y + dy / rect.height * 100, 0, 100) * 10) / 10;
+    drag.moved = true;
     this.preview.setConfig(this.config);
     this.paintHandles();
   }
 
   endDrag(event) {
     if (this.drag?.pointer !== event.pointerId) return;
-    const { key, moved } = this.drag;
+    const { key, moved, x, y } = this.drag;
     this.drag = null;
+    if (event.type === 'pointercancel') {
+      if (moved) Object.assign(this.pointFor(key), { x, y });
+      this.render();
+      return;
+    }
     if (!key.startsWith('bend:')) this.active = key;
     this.render();
     if (moved) this.emit();
   }
 
   moveWithKeys(event) {
-    const key = event.target.dataset.handle;
+    const key = event.target.closest('[data-handle]')?.dataset.handle;
     if (!key) return;
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      if (!key.startsWith('bend:')) this.active = key;
-      this.render();
-      this.focusHandle(key);
+      if (!key.startsWith('bend:')) this.selectObject(key, true);
       return;
     }
+    if (this.draft) return;
     const deltas = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
     const delta = deltas[event.key];
     const point = this.pointFor(key);
@@ -557,6 +720,11 @@ class SolarShadeFlowEditor extends HTMLElement {
     }
     target[key] = field.type === 'number' ? Number(field.value)
       : field.type === 'checkbox' ? field.checked : field.value;
+    if (key === 'image') {
+      delete this.config.image_name;
+      this.photoStatus = '';
+      this.photoError = false;
+    }
     this.render();
     this.emit();
   }
@@ -566,6 +734,15 @@ class SolarShadeFlowEditor extends HTMLElement {
     const flow = config.flows.find(item => item.id === this.active);
     if (action === 'live') {
       this.previewDate = '';
+      this.render();
+      return;
+    }
+    if (action === 'upload') {
+      this.shadowRoot.querySelector('[data-photo-input]').click();
+      return;
+    }
+    if (action === 'cancel-flow') {
+      this.draft = null;
       this.render();
       return;
     }
@@ -580,12 +757,13 @@ class SolarShadeFlowEditor extends HTMLElement {
       };
       config.objects.push(object);
       this.active = object.id;
+      this.draft = null;
     } else if (action === 'flow') {
-      const [from, to] = config.objects.filter(object => !shadeObject(object.kind));
-      if (!to) return;
-      const newFlow = { id: id(), from: from.id, to: to.id, entity: '', bends: [] };
-      config.flows.push(newFlow);
-      this.active = newFlow.id;
+      const endpoints = config.objects.filter(object => !shadeObject(object.kind));
+      if (endpoints.length < 2) return;
+      this.draft = { from: endpoints.find(object => object.id === this.active)?.id ?? '', to: '' };
+      this.render();
+      return;
     } else if (action === 'delete') {
       config.objects = config.objects.filter(item => item.id !== this.active);
       config.flows = config.flows.filter(item =>
