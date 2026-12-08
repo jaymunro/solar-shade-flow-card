@@ -7,7 +7,7 @@ const colors = {
   solar: '#f5cf75', battery: '#8de2b8', grid: '#8acafa', house: '#f1f6fc',
   load: '#c5b2f8', chimney: '#c2b3a2', flue: '#c2b3a2',
 };
-const defaults = { image: '', aspect: 1.67, width_m: 20, north: 0, show_north: false, objects: [], flows: [] };
+const defaults = { image: '', aspect: 1.67, width_m: 20, scale_calibrated: false, north: 0, show_north: false, objects: [], flows: [] };
 const shadeObject = kind => kind === 'chimney' || kind === 'flue';
 const escape = value => String(value ?? '').replace(/[&<>"']/g,
   character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
@@ -17,6 +17,9 @@ const degrees = value => value * 180 / Math.PI;
 const id = () => crypto.randomUUID();
 const labels = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 const imageAspect = config => clamp(Number(config.aspect) || defaults.aspect, 0.5, 5);
+const layoutFields = new Set(['x', 'y', 'size_x', 'size_y']);
+const metresAcross = (config, key) => Number(config.width_m) /
+  (key === 'y' || key === 'size_y' ? imageAspect(config) : 1);
 const northAngle = config => ((Number(config.north) || 0) % 360 + 360) % 360 || 0;
 const photoTypes = ['image/jpeg', 'image/png', 'image/gif'];
 const photoAccept = photoTypes.join(',');
@@ -330,7 +333,11 @@ class SolarShadeFlowEditor extends HTMLElement {
   }
 
   setConfig(config) {
-    this.config = { ...defaults, ...structuredClone(config) };
+    this.config = {
+      ...defaults,
+      ...structuredClone(config),
+      scale_calibrated: config.scale_calibrated ?? (Number.isFinite(Number(config.width_m)) && Number(config.width_m) > 0),
+    };
     this.render();
   }
 
@@ -382,12 +389,17 @@ class SolarShadeFlowEditor extends HTMLElement {
       ${nodeOptions(activeFlow[key], activeFlow[key === 'from' ? 'to' : 'from'])}</select></label>`;
     const flowName = flow => 'Flow · ' + [flow.from, flow.to]
       .map(key => nodes.find(node => node.id === key)?.label ?? '?').join(' → ');
-    const size = 'min="1" max="100" step="1"';
+    const metreInput = (label, key, minimum = 0) => {
+      const length = metresAcross(config, key);
+      const metres = Math.min(length, Number((activeObject[key] * length / 100).toFixed(2)));
+      return input(label, key, config.scale_calibrated ? metres : '', 'number',
+        `min="${minimum}" max="${length}" step="any"${config.scale_calibrated ? '' : ' disabled placeholder="Set image scale"'}`);
+    };
     const distance = 'min=".05" max="30" step=".05"';
     const fields = activeObject ? [
       input('Name', 'label', activeObject.label),
-      input('Left (%)', 'x', activeObject.x, 'number', 'min="0" max="100" step=".1"'),
-      input('Top (%)', 'y', activeObject.y, 'number', 'min="0" max="100" step=".1"'),
+      metreInput('Left (m)', 'x'),
+      metreInput('Top (m)', 'y'),
       ...(shadeObject(activeObject.kind) ? [
         input('Total height (m)', 'height_m', activeObject.height_m, 'number', distance),
         input(activeObject.kind === 'chimney' ? 'Width (m)' : 'Shaft diameter (m)', 'diameter_m', activeObject.diameter_m, 'number', distance),
@@ -399,8 +411,8 @@ class SolarShadeFlowEditor extends HTMLElement {
         entity('Reading entity', 'entity', activeObject.entity),
         ...(activeObject.kind === 'battery' ? [entity('Charge level entity', 'secondary_entity', activeObject.secondary_entity)] : []),
         ...(activeObject.kind === 'solar' ? [
-          input('Array width (%)', 'size_x', activeObject.size_x, 'number', size),
-          input('Array depth (%)', 'size_y', activeObject.size_y, 'number', size),
+          metreInput('Array width (m)', 'size_x', .01),
+          metreInput('Array height (m)', 'size_y', .01),
         ] : []),
       ]),
     ].join('') : activeFlow ? [
@@ -410,6 +422,9 @@ class SolarShadeFlowEditor extends HTMLElement {
       '<button data-action="bend">Add bend</button>',
       '<button data-action="unbend"' + (!activeFlow.bends?.length ? ' disabled' : '') + '>Remove last bend</button>',
     ].join('') : '';
+    const positionHint = activeObject ? `<p class="wide hint">${config.scale_calibrated
+      ? 'Left and top measure from the image edges to the centre of the object.'
+      : 'Set the image scale to edit positions and sizes in metres. You can still drag objects on the image.'}</p>` : '';
     const choices = [...config.objects.map(object => [object.id, object.label || kinds[object.kind]]),
       ...config.flows.map(flow => [flow.id, flowName(flow)])];
 
@@ -441,6 +456,7 @@ class SolarShadeFlowEditor extends HTMLElement {
       legend{font-weight:700;padding:0 5px}
       label{display:grid;grid-template-columns:minmax(0,1fr);align-content:end;gap:4px;min-width:0;overflow-wrap:anywhere}
       label>input,label>select{width:100%;min-width:0}
+      label>input:disabled{opacity:.6}
       .entity-choice{display:grid;gap:4px;min-width:0}
       .entity-choice>select{width:100%;min-width:0}
       .wide{grid-column:1/-1}
@@ -477,7 +493,7 @@ class SolarShadeFlowEditor extends HTMLElement {
     </fieldset>` : `<fieldset><legend>Selected item${activeObject ? ' · ' + kinds[activeObject.kind] : activeFlow ? ' · Flow' : ''}</legend>
       <label class="wide">Choose an object or flow<select data-control="selection">${option('', 'Choose an item', this.active || '')}
         ${choices.map(([key, title]) => option(key, title, this.active)).join('')}</select></label>
-      ${fields}${active ? `<button data-action="delete">Remove ${activeObject ? 'object' : 'flow'}</button>` : ''}
+      ${fields}${positionHint}${active ? `<button data-action="delete">Remove ${activeObject ? 'object' : 'flow'}</button>` : ''}
     </fieldset>`}
     <fieldset><legend>Background image</legend>
       <div class="wide photo-actions">
@@ -490,10 +506,12 @@ class SolarShadeFlowEditor extends HTMLElement {
     </fieldset>
     <fieldset><legend>Background scale and orientation</legend>
       ${input('Image aspect ratio', 'aspect', Number(imageAspect(config).toFixed(3)), 'number', 'min=".5" max="5" step="any"')}
-      ${input('Real width (m)', 'width_m', Number(Number(config.width_m).toFixed(2)), 'number', 'min="1" max="2000" step="any"')}
+      ${input('Real width (m)', 'width_m', config.scale_calibrated ? Number(Number(config.width_m).toFixed(2)) : '', 'number', 'min="1" max="2000" step="any"')}
       ${input('North direction (°)', 'north', northAngle(config), 'number', 'min="0" max="359" step="1"')}
       <label class="check wide"><input data-key="show_north" type="checkbox"${config.show_north ? ' checked' : ''}>Show north indicator on the card</label>
-      <p class="wide hint">The image covers ${labels.format(config.width_m)} m wide by ${labels.format(config.width_m / imageAspect(config))} m high.
+      <p class="wide hint">${config.scale_calibrated
+        ? `The image covers ${labels.format(config.width_m)} m wide by ${labels.format(config.width_m / imageAspect(config))} m high.`
+        : 'Enter the real width or use two points to set the scale.'}
         Uploading a photo sets its aspect ratio.</p>
       <p class="wide hint">Measure north clockwise from the top of the photo. Use 0° for north at the top, or 90° for north at the right.</p>
       <div class="wide photo-actions">
@@ -742,6 +760,7 @@ class SolarShadeFlowEditor extends HTMLElement {
       return;
     }
     this.config.width_m = width;
+    this.config.scale_calibrated = true;
     this.calibration = null;
     this.scaleStatus = 'Scale set. The full image is ' + labels.format(width) + ' m wide.';
     this.render();
@@ -856,6 +875,7 @@ class SolarShadeFlowEditor extends HTMLElement {
   }
 
   change(field, active) {
+    if (field.disabled) return;
     if (!field.checkValidity()) {
       field.reportValidity();
       return;
@@ -869,6 +889,8 @@ class SolarShadeFlowEditor extends HTMLElement {
     }
     target[key] = field.type === 'number' ? Number(field.value)
       : field.type === 'checkbox' ? field.checked : field.value;
+    if (layoutFields.has(key)) target[key] = target[key] * 100 / metresAcross(this.config, key);
+    if (key === 'width_m') this.config.scale_calibrated = true;
     if (key === 'image') {
       delete this.config.image_name;
       this.photoStatus = '';
