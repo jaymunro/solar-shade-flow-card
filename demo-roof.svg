@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 600" role="img" aria-label="Illustrated sample house from above">
+  <defs>
+    <pattern id="seams" width="15" height="15" patternUnits="userSpaceOnUse"><path d="M0 0v15" stroke="#c3d1d7" stroke-opacity=".25"/></pattern>
+    <pattern id="lawn" width="12" height="12" patternUnits="userSpaceOnUse"><path d="M0 0l12 12" stroke="#afcba8" stroke-opacity=".065"/></pattern>
+    <linearGradient id="roof" x2="0" y2="1"><stop stop-color="#5f737e"/><stop offset="1" stop-color="#425360"/></linearGradient>
+  </defs>
+  <path fill="#263c32" d="M0 0h1000v600H0z"/><path fill="url(#lawn)" d="M0 0h1000v600H0z"/>
+  <path d="M674 322h326v174H585z" fill="#9d9682"/>
+  <path d="M826 0h174v600H826z" fill="#657071"/><path d="M939 0h4v600h-4z" fill="#b4b5a3"/>
+  <g fill="#819375"><circle cx="98" cy="83" r="62"/><circle cx="148" cy="51" r="56"/><circle cx="113" cy="506" r="63"/><circle cx="169" cy="549" r="51"/><circle cx="779" cy="89" r="54"/></g>
+  <g fill="#a3b58d" opacity=".60"><circle cx="84" cy="71" r="41"/><circle cx="152" cy="47" r="36"/><circle cx="92" cy="494" r="38"/><circle cx="166" cy="532" r="33"/></g>
+  <path d="M238 141h470v349H238z" fill="#263238"/>
+  <path d="M224 128h474v347H224z" fill="url(#roof)" stroke="#303c43" stroke-width="8"/>
+  <path d="M224 128h474v347H224z" fill="url(#seams)"/>
+  <path d="M224 307h474v168H224z" fill="#172833" fill-opacity=".27"/>
+  <path d="M223 307h476" fill="none" stroke="#84969d" stroke-width="5"/>
+  <path d="M597 305h156v165H597z" fill="#586b77" stroke="#324650" stroke-width="5"/>
+  <path d="M597 305h156v165H597z" fill="url(#seams)"/>
+  <path d="M597 387h156" stroke="#879aa4" stroke-width="4"/>
+</svg>
