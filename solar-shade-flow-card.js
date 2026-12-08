@@ -33,6 +33,62 @@ function sceneSize(config) {
   return { width: 1000, height: 1000 / imageAspect(config) };
 }
 
+const textContext = document.createElement('canvas').getContext('2d');
+
+function measureText(text, size = 16, weight = 600) {
+  if (!textContext?.measureText) return Array.from(text).length * size * .6;
+  textContext.font = `${weight} ${size}px system-ui,sans-serif`;
+  return textContext.measureText(text).width;
+}
+
+function badgeLayout(object, { width, height }) {
+  const title = object.label || kinds[object.kind] || object.kind || 'Reading';
+  const text = title.trim().replace(/\s+/g, ' ');
+  const badgeWidth = clamp(Math.ceil(measureText(text)) + 20, object.secondary_entity ? 150 : 132, 240);
+  const available = badgeWidth - 20;
+  const lines = [];
+  let line = '';
+  for (const word of text.split(' ')) {
+    const joined = line ? `${line} ${word}` : word;
+    if (measureText(joined) <= available) {
+      line = joined;
+      continue;
+    }
+    if (line) lines.push(line);
+    line = '';
+    for (const character of word) {
+      if (measureText(line + character) > available) {
+        lines.push(line);
+        line = '';
+      }
+      line += character;
+      if (lines.length === 3) break;
+    }
+    if (lines.length === 3) break;
+  }
+  if (lines.length === 3) {
+    let last = lines[2];
+    while (measureText(last + '…') > available) last = last.slice(0, -1);
+    lines[2] = last + '…';
+  } else lines.push(line);
+  const badgeHeight = 53 + 17 * (lines.length - 1);
+  const offset = object.kind === 'solar' ? object.badge_offset : null;
+  const x = (object.x + (Number(offset?.x) || 0)) * width / 100;
+  const y = (object.y + (Number(offset?.y) || 0)) * height / 100;
+  return {
+    x: clamp(x, badgeWidth / 2 + 2, width - badgeWidth / 2 - 2),
+    y: clamp(y, badgeHeight / 2 + 2, height - badgeHeight / 2 - 2),
+    width: badgeWidth, height: badgeHeight, title, lines,
+  };
+}
+
+function badgeRect(badge, x = badge.x, y = badge.y) {
+  return `x="${x - badge.width / 2}" y="${y - badge.height / 2}"
+    width="${badge.width}" height="${badge.height}" rx="9"`;
+}
+
+const objectKey = key => key.startsWith('badge:') ? key.slice(6) : key;
+
 function imageUrl(value) {
   if (!value) return '';
   if (/^data:image\/(jpeg|png|gif);base64,/i.test(value)) return value;
@@ -218,9 +274,13 @@ class SolarShadeFlowCard extends HTMLElement {
           const diameter = object.cap_diameter_m || object.diameter_m || 0.15;
           return `<circle transform="${position}" r="${Math.max(2, diameter * 500 / this.config.width_m)}" fill="${color}" stroke="#283039"/>`;
         }
-        return `<g transform="${position}"><rect x="-66" y="-26" width="132" height="53" rx="9" fill="#112229" stroke="${color}"/>
-          <text class="label" y="-6">${escape(object.label || kinds[object.kind])}</text>
-          <text class="reading" data-object="${index}" y="18">—</text></g>`;
+        const badge = badgeLayout(object, { width, height });
+        return `<g transform="translate(${badge.x} ${badge.y})">
+          <title>${escape(badge.title)}</title>
+          <rect ${badgeRect(badge, 0, 0)} fill="#112229" stroke="${color}"/>
+          <text class="label">${badge.lines.map((line, row) =>
+            `<tspan x="0" y="${20 - badge.height / 2 + row * 17}">${escape(line)}</tspan>`).join('')}</text>
+          <text class="reading" data-object="${index}" data-available-width="${badge.width - 20}" y="${badge.height / 2 - 8}">—</text></g>`;
       }).join('')}
       ${!this.config.objects.length ? '<text class="label" x="50%" y="50%">Add objects in the card editor</text>' : ''}
     </svg>${this.config.show_north ? `<svg class="north-indicator" viewBox="0 0 44 52" role="img" aria-label="North">
@@ -263,8 +323,19 @@ class SolarShadeFlowCard extends HTMLElement {
       const extra = states[object.secondary_entity];
       const format = reading => this._hass?.formatEntityState?.(reading) ??
         `${reading.state} ${reading.attributes?.unit_of_measurement ?? ''}`.trim();
-      node.textContent = [state, extra].filter(Boolean).map(format).join(' · ') || '—';
-      node.toggleAttribute('data-multiple', Boolean(state && extra));
+      const reading = [state, extra].filter(Boolean).map(format).join(' · ') || '—';
+      const multiple = Boolean(state && extra);
+      if (node.textContent === reading && node.hasAttribute('data-multiple') === multiple) return;
+      node.textContent = reading;
+      node.toggleAttribute('data-multiple', multiple);
+      const available = Number(node.dataset.availableWidth);
+      if (measureText(reading, multiple ? 16 : 20, 700) > available) {
+        node.setAttribute('textLength', available);
+        node.setAttribute('lengthAdjust', 'spacingAndGlyphs');
+      } else {
+        node.removeAttribute('textLength');
+        node.removeAttribute('lengthAdjust');
+      }
     });
     this.config.flows.forEach((flow, index) => {
       const animation = this.animations[index];
@@ -442,6 +513,8 @@ class SolarShadeFlowEditor extends HTMLElement {
     const positionHint = activeObject ? `<p class="wide hint">${config.scale_calibrated
       ? 'Left and top measure from the image edges to the centre of the object.'
       : 'Set the image scale to edit positions and sizes in metres. You can still drag objects on the image.'}</p>` : '';
+    const badgeControls = activeObject?.kind === 'solar' ? `<p class="wide hint">Drag the badge to place it on or beside the array.</p>
+      <button class="wide" data-action="center-badge"${activeObject.badge_offset ? '' : ' disabled'}>Centre badge on array</button>` : '';
     const choices = [...config.objects.map(object => [object.id, object.label || kinds[object.kind]]),
       ...config.flows.map(flow => [flow.id, flowName(flow)])];
 
@@ -510,7 +583,7 @@ class SolarShadeFlowEditor extends HTMLElement {
     </fieldset>` : `<fieldset><legend>Selected item${activeObject ? ' · ' + kinds[activeObject.kind] : activeFlow ? ' · Flow' : ''}</legend>
       <label class="wide">Choose an object or flow<select data-control="selection">${option('', 'Choose an item', this.active || '')}
         ${choices.map(([key, title]) => option(key, title, this.active)).join('')}</select></label>
-      ${fields}${positionHint}${active ? `<button data-action="delete">Remove ${activeObject ? 'object' : 'flow'}</button>` : ''}
+      ${fields}${positionHint}${badgeControls}${active ? `<button data-action="delete">Remove ${activeObject ? 'object' : 'flow'}</button>` : ''}
     </fieldset>`}
     <fieldset><legend>Background image</legend>
       <div class="wide photo-actions">
@@ -715,23 +788,27 @@ class SolarShadeFlowEditor extends HTMLElement {
         `<path class="flow-hit" data-flow-hit="${escape(flow.id)}" d="${path}" tabindex="0"
           role="button" aria-pressed="${active}" aria-label="Select flow from ${escape(labels)}"/>`;
     }).join('');
-    const objectTarget = object => {
+    const objectTarget = (object, badge = false) => {
       const x = object.x * 10;
       const y = object.y * height / 100;
       const active = object.id === this.active;
       const source = object.id === this.draft?.from;
       const caption = object.label || kinds[object.kind];
-      const shape = shadeObject(object.kind)
-        ? `<circle cx="${x}" cy="${y}" r="${Math.max(5, (object.cap_diameter_m || object.diameter_m || .15) * 500 / this.config.width_m)}"/>`
-        : `${object.kind === 'solar' ? `<rect ${arrayRect(object, height)}/>` : ''}
-          <rect x="${x - 66}" y="${y - 26}" width="132" height="53" rx="9"/>`;
-      return `<g class="object-hit" data-handle="${escape(object.id)}" tabindex="0" role="button"
-        aria-label="Select or move ${escape(caption)}" aria-pressed="${active}"${active ? ' data-current' : ''}
+      let shape;
+      if (shadeObject(object.kind)) {
+        shape = `<circle cx="${x}" cy="${y}" r="${Math.max(5, (object.cap_diameter_m || object.diameter_m || .15) * 500 / this.config.width_m)}"/>`;
+      } else if (object.kind === 'solar' && !badge) {
+        shape = `<rect ${arrayRect(object, height)}/>`;
+      } else shape = `<rect ${badgeRect(badgeLayout(object, scene))}/>`;
+      const key = badge ? 'badge:' + object.id : object.id;
+      const action = badge ? 'Move badge for' : 'Select or move';
+      return `<g class="object-hit" data-handle="${escape(key)}" tabindex="0" role="button"
+        aria-label="${action} ${escape(caption)}" aria-pressed="${active}"${active ? ' data-current' : ''}
         ${source ? 'data-origin' : ''}>${shape}</g>`;
     };
-    overlay.innerHTML = background + flowTargets +
-      objects.filter(object => object.kind === 'solar').map(objectTarget).join('') +
-      objects.filter(object => object.kind !== 'solar').map(objectTarget).join('') +
+    const arrays = objects.filter(object => object.kind === 'solar');
+    overlay.innerHTML = background + flowTargets + arrays.map(object => objectTarget(object)).join('') +
+      objects.map(object => object.kind === 'solar' ? objectTarget(object, true) : objectTarget(object)).join('') +
       (activeFlow?.bends ?? []).map((bend, index) => `<circle class="bend-hit" data-handle="bend:${index}"
         cx="${bend.x * 10}" cy="${bend.y * height / 100}" r="9" tabindex="0" role="button"
         aria-label="Move bend ${index + 1}"/>`).join('');
@@ -796,10 +873,10 @@ class SolarShadeFlowEditor extends HTMLElement {
   selectObject(key, focus = false) {
     if (key.startsWith('bend:')) return;
     if (this.draft) {
-      this.pickEndpoint(this.draft.from ? 'to' : 'from', key);
+      this.pickEndpoint(this.draft.from ? 'to' : 'from', objectKey(key));
       return;
     }
-    this.active = key;
+    this.active = objectKey(key);
     this.render();
     if (focus) this.focusHandle(key);
   }
@@ -834,7 +911,20 @@ class SolarShadeFlowEditor extends HTMLElement {
     if (key.startsWith('bend:')) {
       return this.config.flows.find(flow => flow.id === this.active)?.bends?.[Number(key.slice(5))];
     }
-    return this.config.objects.find(object => object.id === key);
+    const object = this.config.objects.find(item => item.id === objectKey(key));
+    if (!object || !key.startsWith('badge:')) return object;
+    const scene = sceneSize(this.config);
+    const badge = badgeLayout(object, scene);
+    return { x: badge.x * 100 / scene.width, y: badge.y * 100 / scene.height };
+  }
+
+  placePoint(key, point) {
+    if (!key.startsWith('badge:')) {
+      Object.assign(this.pointFor(key), point);
+      return;
+    }
+    const object = this.pointFor(objectKey(key));
+    object.badge_offset = { x: point.x - object.x, y: point.y - object.y };
   }
 
   startDrag(event) {
@@ -842,7 +932,8 @@ class SolarShadeFlowEditor extends HTMLElement {
     const point = key && this.pointFor(key);
     if (!point || this.draft || event.button !== 0) return;
     this.drag = { key, pointer: event.pointerId, moved: false, clientX: event.clientX, clientY: event.clientY,
-      x: point.x, y: point.y };
+      x: point.x, y: point.y,
+      badgeOffset: key.startsWith('badge:') ? this.pointFor(objectKey(key)).badge_offset : undefined };
     event.currentTarget.setPointerCapture(event.pointerId);
   }
 
@@ -853,9 +944,10 @@ class SolarShadeFlowEditor extends HTMLElement {
     const dy = event.clientY - drag.clientY;
     if (!drag.moved && Math.hypot(dx, dy) < 3) return;
     const rect = event.currentTarget.getBoundingClientRect();
-    const point = this.pointFor(drag.key);
-    point.x = Math.round(clamp(drag.x + dx / rect.width * 100, 0, 100) * 10) / 10;
-    point.y = Math.round(clamp(drag.y + dy / rect.height * 100, 0, 100) * 10) / 10;
+    this.placePoint(drag.key, {
+      x: Math.round(clamp(drag.x + dx / rect.width * 100, 0, 100) * 10) / 10,
+      y: Math.round(clamp(drag.y + dy / rect.height * 100, 0, 100) * 10) / 10,
+    });
     drag.moved = true;
     this.preview.setConfig(this.config);
     this.paintHandles();
@@ -863,14 +955,18 @@ class SolarShadeFlowEditor extends HTMLElement {
 
   endDrag(event) {
     if (this.drag?.pointer !== event.pointerId) return;
-    const { key, moved, x, y } = this.drag;
+    const { key, moved, x, y, badgeOffset } = this.drag;
     this.drag = null;
     if (event.type === 'pointercancel') {
-      if (moved) Object.assign(this.pointFor(key), { x, y });
+      if (moved && key.startsWith('badge:')) {
+        const object = this.pointFor(objectKey(key));
+        if (badgeOffset) object.badge_offset = badgeOffset;
+        else delete object.badge_offset;
+      } else if (moved) this.placePoint(key, { x, y });
       this.render();
       return;
     }
-    if (!key.startsWith('bend:')) this.active = key;
+    if (!key.startsWith('bend:')) this.active = objectKey(key);
     this.render();
     if (moved) this.emit();
   }
@@ -889,8 +985,10 @@ class SolarShadeFlowEditor extends HTMLElement {
     const point = this.pointFor(key);
     if (!delta || !point) return;
     event.preventDefault();
-    point.x = clamp(point.x + delta[0], 0, 100);
-    point.y = clamp(point.y + delta[1], 0, 100);
+    this.placePoint(key, {
+      x: clamp(point.x + delta[0], 0, 100),
+      y: clamp(point.y + delta[1], 0, 100),
+    });
     this.render();
     this.focusHandle(key);
     this.emit();
@@ -981,6 +1079,8 @@ class SolarShadeFlowEditor extends HTMLElement {
       this.draft = { from: endpoints.find(object => object.id === this.active)?.id ?? '', to: '' };
       this.render();
       return;
+    } else if (action === 'center-badge') {
+      delete this.pointFor(this.active).badge_offset;
     } else if (action === 'delete') {
       config.objects = config.objects.filter(item => item.id !== this.active);
       config.flows = config.flows.filter(item =>
