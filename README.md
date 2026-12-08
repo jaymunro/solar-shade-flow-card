@@ -80,9 +80,17 @@ Search by Home Assistant display name or entity ID if the entity list is long. O
 
 Add a chimney or a metal flue and enter its dimensions to preview its shadow. Live mode reads Home Assistant's `sun.sun`. The date and time controls preview another instant using the Home Assistant location and the viewing device's local time zone.
 
+## Cloud response
+
+Enable **Adjust tint and shadow softness** to use recent solar output as an estimate of local cloudiness. The card compares the current power from each solar array with the upper end of its Home Assistant recorder history at similar sun angles. It needs at least three prior days with comparable readings. With several arrays, the card looks for a drop across arrays so one shaded string has less influence. Choose a **Fallback weather** entity for low sun, insufficient history, or missing solar readings.
+
+Use the **Cloudiness preview** slider above the roof to compare sunshine and overcast at the same time of day. **Live sun** resets both the time and cloud preview. The sun position still sets the shadow direction and length.
+
+The card normally uses the entities assigned to Solar array objects. In the code editor, `cloud.solar_entities` can specify a different list of power entity IDs. For systems with export limiting, set `cloud.grid_entity` to a signed grid power sensor with negative export and `cloud.export_limit_entity` to the positive export limit in power units. The card uses the weather fallback near that cap. Other forms of curtailment can still resemble clouds in solar readings.
+
 ## Shadow model
 
-This version projects shadows onto a flat plane. Roof pitch and multiple roof faces, weather-dependent shadow softness, and pylons are future work. The card uses existing entities, and configuration is saved as dashboard card data. It does not write to devices or create helpers.
+The card projects shadows onto a flat plane. Roof pitch, multiple roof faces, and pylons are future work. The card uses existing entities, and configuration is saved as dashboard card data. It does not write to devices or create helpers.
 
 ## Report an issue
 
