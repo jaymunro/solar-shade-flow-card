@@ -170,8 +170,12 @@ function flowPath(flow, objects, scene) {
     if (previous?.x === point.x && previous?.y === point.y) return;
     points.push(point);
   }
-  for (const object of [from, ...(flow.bends ?? []), to]) {
-    const point = { x: object.x * 10, y: object.y * scene.height / 100 };
+  const route = [
+    badgeLayout(from, scene),
+    ...(flow.bends ?? []).map(bend => ({ x: bend.x * scene.width / 100, y: bend.y * scene.height / 100 })),
+    badgeLayout(to, scene),
+  ];
+  for (const point of route) {
     const previous = points.at(-1);
     if (flow.orthogonal && previous && previous.x !== point.x && previous.y !== point.y) {
       append({ x: point.x, y: previous.y });
@@ -503,13 +507,18 @@ class SolarShadeFlowEditor extends HTMLElement {
           metreInput('Array height (m)', 'size_y', .01),
         ] : []),
       ]),
-    ].join('') : activeFlow ? [
-      endpoint('From', 'from'), endpoint('To', 'to'), entity('Power entity', 'entity', activeFlow.entity, 'flow'),
-      `<label class="check"><input data-key="orthogonal" type="checkbox"${activeFlow.orthogonal ? ' checked' : ''}>Horizontal and vertical only</label>`,
-      `<label class="check"><input data-key="reverse" type="checkbox"${activeFlow.reverse ? ' checked' : ''}>Reverse positive direction</label>`,
-      '<button data-action="bend">Add bend</button>',
-      '<button data-action="unbend"' + (!activeFlow.bends?.length ? ' disabled' : '') + '>Remove last bend</button>',
-    ].join('') : '';
+    ].join('') : activeFlow ? `
+      <div class="wide flow-fields">${endpoint('From', 'from')}${endpoint('To', 'to')}</div>
+      <div class="wide">${entity('Power entity', 'entity', activeFlow.entity, 'flow')}</div>
+      <div class="wide flow-fields">
+        <label class="check"><input data-key="orthogonal" type="checkbox"${activeFlow.orthogonal ? ' checked' : ''}>Horizontal and vertical only</label>
+        <label class="check"><input data-key="reverse" type="checkbox"${activeFlow.reverse ? ' checked' : ''}>Reverse positive direction</label>
+      </div>
+      <div class="wide flow-actions">
+        <button data-action="bend">Add bend</button>
+        <button data-action="unbend"${activeFlow.bends?.length ? '' : ' disabled'}>Remove last bend</button>
+        <button data-action="delete">Remove flow</button>
+      </div>` : '';
     const positionHint = activeObject ? `<p class="wide hint">${config.scale_calibrated
       ? 'Left and top measure from the image edges to the centre of the object.'
       : 'Set the image scale to edit positions and sizes in metres. You can still drag objects on the image.'}</p>` : '';
@@ -550,6 +559,8 @@ class SolarShadeFlowEditor extends HTMLElement {
       .entity-choice{display:grid;gap:4px;min-width:0}
       .entity-choice>select{width:100%;min-width:0}
       .wide{grid-column:1/-1}
+      .flow-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:10px}
+      .flow-fields .check{align-items:flex-start;align-self:start}
       .check{display:flex;align-items:center;align-self:center}
       .check>input{flex:none;width:auto}
       input,select,button,.download{box-sizing:border-box;min-height:34px;max-width:100%;border:1px solid var(--divider-color,#47616b);border-radius:6px;
@@ -559,7 +570,7 @@ class SolarShadeFlowEditor extends HTMLElement {
       input[type="checkbox"]{min-height:0}
       button{cursor:pointer}
       button:disabled{opacity:.5;cursor:default}
-      .toolbar,.photo-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+      .toolbar,.photo-actions,.flow-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
       .toolbar{margin:10px 0}
       .toolbar select{min-width:135px;flex:1}
       .hint{margin:0;color:var(--secondary-text-color,#c3d1d5);font-size:13px}
@@ -583,7 +594,7 @@ class SolarShadeFlowEditor extends HTMLElement {
     </fieldset>` : `<fieldset><legend>Selected item${activeObject ? ' · ' + kinds[activeObject.kind] : activeFlow ? ' · Flow' : ''}</legend>
       <label class="wide">Choose an object or flow<select data-control="selection">${option('', 'Choose an item', this.active || '')}
         ${choices.map(([key, title]) => option(key, title, this.active)).join('')}</select></label>
-      ${fields}${positionHint}${badgeControls}${active ? `<button data-action="delete">Remove ${activeObject ? 'object' : 'flow'}</button>` : ''}
+      ${fields}${positionHint}${badgeControls}${activeObject ? '<button data-action="delete">Remove object</button>' : ''}
     </fieldset>`}
     <fieldset><legend>Background image</legend>
       <div class="wide photo-actions">
@@ -1087,9 +1098,11 @@ class SolarShadeFlowEditor extends HTMLElement {
         item.id !== this.active && item.from !== this.active && item.to !== this.active);
       this.active = null;
     } else if (flow && action === 'bend') {
-      const from = flow.bends?.at(-1) ?? config.objects.find(node => node.id === flow.from);
-      const to = config.objects.find(node => node.id === flow.to);
-      (flow.bends ??= []).push({ x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 });
+      const scene = sceneSize(config);
+      const from = badgeLayout(config.objects.find(node => node.id === flow.from), scene);
+      const to = badgeLayout(config.objects.find(node => node.id === flow.to), scene);
+      const start = flow.bends?.at(-1) ?? { x: from.x * 100 / scene.width, y: from.y * 100 / scene.height };
+      (flow.bends ??= []).push({ x: (start.x + to.x * 100 / scene.width) / 2, y: (start.y + to.y * 100 / scene.height) / 2 });
     } else if (flow && action === 'unbend') {
       flow.bends?.pop();
     }
