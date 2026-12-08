@@ -2,16 +2,25 @@
 
 A Home Assistant dashboard card for drawing your own energy flow diagram on a background image. A grid and a house are enough to get started. Solar panels, batteries and shadow-casting objects are optional.
 
-## Try the prototype
+## Try the demo
 
 Open `demo.html` in a browser. It comes with a fictional roof and test readings. Switch between **Solar and battery** and **Grid and house only** to try both configurations.
 
-## Install for development
+## Install with Marketplace or HACS
+
+1. In **Settings → Marketplace**, open **Custom repositories** from the menu and add `https://github.com/jaymunro/solar-shade-flow-card` as a **Dashboard** repository. On installations using HACS, open **HACS → Custom repositories** and use the same URL and category.
+2. Open **Solar Shade & Flow Card** in Marketplace or HACS and download it. If you already installed it manually, remove the old `/local/solar-shade-flow-card.js` resource entry so Home Assistant loads one copy. Your saved cards use the same card type.
+3. Refresh Home Assistant. Edit your dashboard and choose **Add card → Solar Shade & Flow Card**.
+
+## Manual installation
 
 1. Copy `solar-shade-flow-card.js` into Home Assistant's `config/www/` directory.
 2. Under **Settings → Dashboards → Resources**, add `/local/solar-shade-flow-card.js` as a JavaScript module.
 3. In a dashboard, choose **Add card → Solar Shade & Flow Card**.
-4. Add objects, select the object where a flow should start, and press **Add flow**. Click the destination on the image or choose it from the list. Drag the object to move it and use the bend handles to route its flow. Assign existing Home Assistant entities to the readings and flows. Save through the normal dashboard editor.
+
+## Set up your card
+
+Add objects, select the object where a flow should start, and press **Add flow**. Click the destination on the image or choose it from the list. Drag the object to move it and use the bend handles to route its flow. Assign existing Home Assistant entities to the readings and flows. Save through the normal dashboard editor.
 
 Use **Upload photo** to choose a JPEG, PNG or GIF. Home Assistant stores the original in its image store, and the card saves a reference to it. **Download photo** saves the source image without the card's overlays. The standalone demo keeps the uploaded image in memory for the open demo session. An image URL such as `/local/my-roof.jpg` also works.
 
@@ -33,6 +42,6 @@ Search by Home Assistant display name or entity ID if the entity list is long. O
 
 Add a chimney or a metal flue and enter its dimensions to preview its shadow. Live mode reads Home Assistant's `sun.sun`. The date and time controls preview another instant using the Home Assistant location and the viewing device's local time zone.
 
-## Prototype scope
+## Shadow model
 
 This version projects shadows onto a flat plane. Roof pitch and multiple roof faces, weather-dependent shadow softness, and pylons are future work. The card uses existing entities, and configuration is saved as dashboard card data. It does not write to devices or create helpers.
