@@ -4,7 +4,14 @@ A Home Assistant dashboard card for drawing your own energy flow diagram on a ba
 
 ![Solar Shade & Flow Card showing solar arrays, energy flows and chimney shadows over a Christchurch roof](christchurch-demo.jpg)
 
-Aerial imagery via [LINZ Data Service](https://data.linz.govt.nz/layer/123118-christchurch-0075m-urban-aerial-photos-2025/), licensed by Environment Canterbury under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Cropped and overlaid with the Solar Shade & Flow Card.
+<details>
+<summary>Watch live power flows (7 seconds)</summary>
+
+![Animated pulses show the direction of solar, battery, house and grid power flows as the readings update.](live-flows.webp)
+
+</details>
+
+Aerial imagery in the screenshot and animation via [LINZ Data Service](https://data.linz.govt.nz/layer/123118-christchurch-0075m-urban-aerial-photos-2025/), licensed by Environment Canterbury under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Cropped and overlaid with the Solar Shade & Flow Card.
 
 ## Try the demo
 
@@ -52,4 +59,4 @@ This version projects shadows onto a flat plane. Roof pitch and multiple roof fa
 
 ## Licence
 
-The card code is available under the [MIT licence](LICENSE). The aerial imagery in the screenshot remains under CC BY 4.0.
+The card code is available under the [MIT licence](LICENSE). The aerial imagery in the screenshot and animation remains under CC BY 4.0.
