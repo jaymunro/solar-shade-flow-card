@@ -1,0 +1,551 @@
+const cardType = 'solar-shade-flow-card';
+const kinds = {
+  solar: 'Solar array', battery: 'Battery', grid: 'Grid', house: 'House',
+  load: 'Load', chimney: 'Chimney', flue: 'Metal flue',
+};
+const colors = {
+  solar: '#f5cf75', battery: '#8de2b8', grid: '#8acafa', house: '#f1f6fc',
+  load: '#c5b2f8', chimney: '#c2b3a2', flue: '#c2b3a2',
+};
+const defaults = { image: '', aspect: 1.67, width_m: 20, north: 0, objects: [], flows: [] };
+const shadeObject = kind => kind === 'chimney' || kind === 'flue';
+const escape = value => String(value ?? '').replace(/[&<>"']/g,
+  character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+const radians = degrees => degrees * Math.PI / 180;
+const degrees = value => value * 180 / Math.PI;
+const id = () => crypto.randomUUID();
+const labels = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
+
+function sceneSize(config) {
+  return { width: 1000, height: 1000 / clamp(Number(config.aspect) || 1.67, 0.5, 5) };
+}
+
+function imageUrl(value) {
+  if (!value) return '';
+  try {
+    const url = new URL(value, document.baseURI);
+    return ['https:', 'http:'].includes(url.protocol) ? url.href : '';
+  } catch {
+    return '';
+  }
+}
+
+function powerInWatts(state) {
+  const unit = state?.attributes?.unit_of_measurement;
+  if (!state || !['W', 'kW', 'MW'].includes(unit) || !state.state?.trim()) return null;
+  const watts = Number(state.state) * { W: 1, kW: 1000, MW: 1e6 }[unit];
+  return Number.isFinite(watts) ? watts : null;
+}
+
+function shadowMarkup(object, config, sun, height) {
+  if (!Number.isFinite(sun?.elevation) || !Number.isFinite(sun?.azimuth) || sun.elevation <= 0) return '';
+  const scale = 1000 / Math.max(1, Number(config.width_m) || 20);
+  const direction = radians(sun.azimuth - Number(config.north || 0));
+  const offset = z => Math.min(2400, scale * z / Math.tan(radians(sun.elevation)));
+  const x = object.x * 10;
+  const y = object.y * height / 100;
+  const point = distance => [x - Math.sin(direction) * distance, y + Math.cos(direction) * distance];
+  const total = Math.max(0, Number(object.height_m) || 0);
+  const shaft = Math.max(0.05, Number(object.diameter_m) || 0.15);
+  const cap = object.kind === 'flue' ? Math.max(0, Number(object.cap_diameter_m) || 0) : 0;
+  const capStart = cap ? Math.max(0, total - (Number(object.cap_height_m) || 0)) : total;
+
+  if (object.kind === 'chimney') {
+    const radius = shaft * scale / 2;
+    const [endX, endY] = point(offset(total));
+    const corners = [[-radius, -radius], [radius, -radius], [radius, radius], [-radius, radius]];
+    const base = corners.map(([dx, dy]) => [x + dx, y + dy]);
+    const tip = corners.map(([dx, dy]) => [endX + dx, endY + dy]);
+    const polygon = points => `<polygon points="${points.map(pair => pair.join(',')).join(' ')}"/>`;
+    return polygon(base) + polygon(tip) +
+      base.map((p, index) => {
+        const next = (index + 1) % base.length;
+        return polygon([p, base[next], tip[next], tip[index]]);
+      }).join('');
+  }
+  const sweep = (from, to, width) =>
+    `<path d="M ${point(offset(from)).join(' ')} L ${point(offset(to)).join(' ')}"
+      fill="none" stroke="#10233c" stroke-width="${width * scale}" stroke-linecap="round"/>`;
+  return sweep(0, capStart, shaft) + (cap ? sweep(capStart, total, cap) : '');
+}
+
+// Approximate solar position for the selected instant and installation coordinates.
+function sunPosition(date, latitude, longitude) {
+  if (!Number.isFinite(+date) || latitude == null || longitude == null) return null;
+  const days = (+date - Date.UTC(2000, 0, 1, 12)) / 86400000;
+  const anomaly = radians(357.529 + 0.98560028 * days);
+  const longitudeSun = radians(280.459 + 0.98564736 * days) +
+    radians(1.915) * Math.sin(anomaly) + radians(0.020) * Math.sin(2 * anomaly);
+  const obliquity = radians(23.439 - 0.00000036 * days);
+  const ascension = Math.atan2(Math.cos(obliquity) * Math.sin(longitudeSun), Math.cos(longitudeSun));
+  const declination = Math.asin(Math.sin(obliquity) * Math.sin(longitudeSun));
+  const hour = radians((280.16 + 360.9856235 * days + Number(longitude)) % 360) - ascension;
+  const lat = radians(latitude);
+  return {
+    azimuth: (degrees(Math.atan2(Math.sin(hour),
+      Math.cos(hour) * Math.sin(lat) - Math.tan(declination) * Math.cos(lat))) + 180) % 360,
+    elevation: degrees(Math.asin(clamp(Math.sin(lat) * Math.sin(declination) +
+      Math.cos(lat) * Math.cos(declination) * Math.cos(hour), -1, 1))),
+  };
+}
+
+function flowPath(flow, objects, scene) {
+  const from = objects.find(object => object.id === flow.from);
+  const to = objects.find(object => object.id === flow.to);
+  if (!from || !to) return '';
+  return [from, ...(flow.bends ?? []), to].map((point, index) =>
+    `${index ? 'L' : 'M'} ${point.x * 10} ${point.y * scene.height / 100}`).join(' ');
+}
+
+class SolarShadeFlowCard extends HTMLElement {
+  static getConfigElement() { return document.createElement(cardType + '-editor'); }
+  static getStubConfig() { return { ...defaults }; }
+  getCardSize() { return 5; }
+
+  constructor() {
+    super();
+    this.attachShadow({ mode: 'open' });
+    this.animations = [];
+  }
+
+  connectedCallback() { this.paint(); }
+  disconnectedCallback() { for (const animation of this.animations) animation?.cancel(); }
+
+  setConfig(config) {
+    this.config = { ...defaults, ...config };
+    this.paint();
+  }
+
+  set hass(hass) {
+    this._hass = hass;
+    this.updateReadings();
+  }
+
+  set previewSun(sun) {
+    this._previewSun = sun;
+    this.updateReadings();
+  }
+
+  paint() {
+    if (!this.config || !this.isConnected) return;
+    for (const animation of this.animations) animation?.cancel();
+    const { width, height } = sceneSize(this.config);
+    const image = imageUrl(this.config.image);
+    this.shadowKey = '';
+    const paths = this.config.flows.map(flow => flowPath(flow, this.config.objects, { width, height }));
+    this.shadowRoot.innerHTML = `<style>
+      :host{display:block}
+      ha-card{display:block;overflow:hidden;border-radius:var(--ha-card-border-radius,14px);background:#15232a}
+      svg{display:block;width:100%;height:auto;user-select:none}
+      text{font-family:system-ui,sans-serif;text-anchor:middle;pointer-events:none}
+      .flow-base{fill:none;stroke:#91a9b855;stroke-width:5;stroke-linecap:round;stroke-linejoin:round}
+      .flow-pulse{fill:none;stroke:#a8ddef;stroke-width:4;stroke-dasharray:7 23;stroke-linecap:round;opacity:0}
+      .flow-pulse[data-active]{opacity:.86}
+      .label{font-size:16px;fill:#eef6fa;font-weight:600}
+      .reading{font-size:20px;fill:white;font-weight:700;font-variant-numeric:tabular-nums}
+      @media(prefers-reduced-motion:reduce){.flow-pulse{display:none}}
+    </style><ha-card><svg viewBox="0 0 ${width} ${height}" aria-label="Home energy flow diagram" role="img">
+      <defs>
+        <pattern id="grid" width="30" height="30" patternUnits="userSpaceOnUse"><path d="M30 0H0V30" fill="none" stroke="#a5bdc71f"/></pattern>
+        <filter id="shade-blur" x="-20%" y="-20%" width="140%" height="140%" filterUnits="userSpaceOnUse"><feGaussianBlur stdDeviation="1.2"/></filter>
+      </defs>
+      <rect width="100%" height="100%" fill="#182930"/><rect width="100%" height="100%" fill="url(#grid)"/>
+      ${image ? `<image href="${escape(image)}" width="100%" height="100%" preserveAspectRatio="none"/>` : ''}
+      <g id="night" opacity="0"><rect width="100%" height="100%" fill="#071627"/></g>
+      ${this.config.objects.filter(object => object.kind === 'solar').map(object =>
+        `<rect x="${object.x * 10 - object.size_x * 5}" y="${(object.y - object.size_y / 2) * height / 100}"
+          width="${object.size_x * 10}" height="${object.size_y * height / 100}" rx="4"
+          fill="#264955aa" stroke="#a4cfdd" stroke-width="2"/>`).join('')}
+      <g id="shadows" fill="#10233c" opacity=".53" filter="url(#shade-blur)"></g>
+      ${paths.map((path, index) => path ? `<path class="flow-base" d="${path}"/><path class="flow-pulse" data-flow="${index}" d="${path}"/>` : '').join('')}
+      ${this.config.objects.map((object, index) => {
+        const color = colors[object.kind] || colors.house;
+        const position = `translate(${object.x * 10} ${object.y * height / 100})`;
+        if (shadeObject(object.kind)) {
+          const diameter = object.cap_diameter_m || object.diameter_m || 0.15;
+          return `<circle transform="${position}" r="${Math.max(2, diameter * 500 / this.config.width_m)}" fill="${color}" stroke="#283039"/>`;
+        }
+        return `<g transform="${position}"><rect x="-66" y="-26" width="132" height="53" rx="9" fill="#112229" stroke="${color}"/>
+          <text class="label" y="-6">${escape(object.label || kinds[object.kind])}</text>
+          <text class="reading" data-object="${index}" y="18">—</text></g>`;
+      }).join('')}
+      ${!this.config.objects.length ? '<text class="label" x="50%" y="50%">Add objects in the card editor</text>' : ''}
+    </svg></ha-card>`;
+    const blur = this.shadowRoot.querySelector('#shade-blur');
+    Object.entries({ x: -30, y: -30, width: width + 60, height: height + 60 })
+      .forEach(([key, value]) => blur.setAttribute(key, value));
+    this.animations = this.config.flows.map((_, index) => {
+      const path = this.shadowRoot.querySelector(`[data-flow="${index}"]`);
+      if (!path) return null;
+      const animation = path.animate([{ strokeDashoffset: 0 }, { strokeDashoffset: -30 }],
+        { duration: 1000, iterations: Infinity });
+      animation.pause();
+      return animation;
+    });
+    this.updateReadings();
+  }
+
+  updateReadings() {
+    if (!this.config || !this.shadowRoot.querySelector('svg')) return;
+    const states = this._hass?.states ?? {};
+    const sun = this._previewSun ?? states['sun.sun']?.attributes;
+    const key = `${sun?.azimuth}/${sun?.elevation}`;
+    if (this.shadowKey !== key) {
+      this.shadowKey = key;
+      const { height } = sceneSize(this.config);
+      this.shadowRoot.querySelector('#shadows').innerHTML = this.config.objects
+        .filter(object => shadeObject(object.kind)).map(object => shadowMarkup(object, this.config, sun, height)).join('');
+      this.shadowRoot.querySelector('#night').setAttribute('opacity',
+        Number.isFinite(sun?.elevation) ? clamp((4 - sun.elevation) / 20, 0, .5) : 0);
+    }
+    this.shadowRoot.querySelectorAll('[data-object]').forEach(node => {
+      const object = this.config.objects[node.dataset.object];
+      const state = states[object.entity];
+      const extra = states[object.secondary_entity];
+      const format = reading => this._hass?.formatEntityState?.(reading) ??
+        `${reading.state} ${reading.attributes?.unit_of_measurement ?? ''}`.trim();
+      node.textContent = [state, extra].filter(Boolean).map(format).join(' · ') || '—';
+    });
+    this.config.flows.forEach((flow, index) => {
+      const animation = this.animations[index];
+      if (!animation) return;
+      const watts = powerInWatts(states[flow.entity]);
+      const active = watts !== null && Math.abs(watts) >= 1;
+      animation.effect.target.toggleAttribute('data-active', active);
+      if (!active || matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        animation.pause();
+        return;
+      }
+      const direction = (watts < 0) !== Boolean(flow.reverse) ? 'reverse' : 'normal';
+      if (animation.effect.getTiming().direction !== direction) {
+        const phase = (animation.currentTime ?? 0) % 1000;
+        animation.effect.updateTiming({ direction });
+        animation.currentTime = 1000 - phase;
+      }
+      const rate = clamp(Math.abs(watts) / 900, 0.12, 8);
+      if (animation.playbackRate !== rate) animation.updatePlaybackRate(rate);
+      if (animation.playState !== 'running') animation.play();
+      animation.effect.target.setAttribute('aria-label', `${labels.format(watts)} W`);
+    });
+  }
+}
+
+const option = (value, title, selected) =>
+  `<option value="${escape(value)}"${value === selected ? ' selected' : ''}>${escape(title)}</option>`;
+const input = (label, name, value, type = 'text', extra = '') =>
+  `<label>${escape(label)}<input data-key="${name}" type="${type}" value="${escape(value)}" ${extra}></label>`;
+
+class SolarShadeFlowEditor extends HTMLElement {
+  constructor() {
+    super();
+    this.attachShadow({ mode: 'open' });
+    this.active = null;
+    this.previewDate = '';
+    this.previewTime = '12:00';
+  }
+
+  setConfig(config) {
+    this.config = { ...defaults, ...structuredClone(config) };
+    this.render();
+  }
+
+  set hass(hass) {
+    const firstStates = !this._hass?.states && hass?.states;
+    this._hass = hass;
+    if (firstStates && this.config) {
+      this.render();
+      return;
+    }
+    const preview = this.shadowRoot.querySelector(cardType);
+    if (preview) preview.hass = hass;
+  }
+
+  render() {
+    if (!this.config) return;
+    const { config } = this;
+    const { width, height } = sceneSize(config);
+    const activeObject = config.objects.find(object => object.id === this.active);
+    const activeFlow = config.flows.find(flow => flow.id === this.active);
+    const active = activeObject ?? activeFlow;
+    const nodes = config.objects.filter(object => !shadeObject(object.kind));
+    const entity = (label, name, current) => {
+      const states = this._hass?.states ?? {};
+      const candidates = Object.keys(states).filter(key => name === 'entity' && activeFlow
+        ? ['W', 'kW', 'MW'].includes(states[key].attributes?.unit_of_measurement)
+        : /^(sensor|number|input_number)\./.test(key));
+      const options = [...new Set([...(current ? [current] : []), ...candidates.sort()])];
+      return `<label>${label}<select data-key="${name}">${option('', 'Choose an entity', current)}
+        ${options.map(key => option(key, key, current)).join('')}</select></label>`;
+    };
+    const endpoint = (label, key) => `<label>${label}<select data-key="${key}">
+      ${nodes.map(node => option(node.id, node.label || kinds[node.kind], activeFlow[key])).join('')}</select></label>`;
+    const size = 'min="1" max="100" step="1"';
+    const distance = 'min=".05" max="30" step=".05"';
+    const fields = activeObject ? [
+      input('Name', 'label', activeObject.label),
+      input('Left (%)', 'x', activeObject.x, 'number', 'min="0" max="100" step=".1"'),
+      input('Top (%)', 'y', activeObject.y, 'number', 'min="0" max="100" step=".1"'),
+      ...(shadeObject(activeObject.kind) ? [
+        input('Total height (m)', 'height_m', activeObject.height_m, 'number', distance),
+        input(activeObject.kind === 'chimney' ? 'Width (m)' : 'Shaft diameter (m)', 'diameter_m', activeObject.diameter_m, 'number', distance),
+        ...(activeObject.kind === 'flue' ? [
+          input('Cap diameter (m)', 'cap_diameter_m', activeObject.cap_diameter_m, 'number', 'min="0" max="30" step=".05"'),
+          input('Cap height (m)', 'cap_height_m', activeObject.cap_height_m, 'number', 'min="0" max="30" step=".05"'),
+        ] : []),
+      ] : [
+        entity('Reading entity', 'entity', activeObject.entity),
+        ...(activeObject.kind === 'battery' ? [entity('Charge level entity', 'secondary_entity', activeObject.secondary_entity)] : []),
+        ...(activeObject.kind === 'solar' ? [
+          input('Array width (%)', 'size_x', activeObject.size_x, 'number', size),
+          input('Array depth (%)', 'size_y', activeObject.size_y, 'number', size),
+        ] : []),
+      ]),
+    ].join('') : activeFlow ? [
+      endpoint('From', 'from'), endpoint('To', 'to'), entity('Power entity', 'entity', activeFlow.entity),
+      `<label class="check"><input data-key="reverse" type="checkbox"${activeFlow.reverse ? ' checked' : ''}>Reverse positive direction</label>`,
+      '<button data-action="bend">Add bend</button>',
+      '<button data-action="unbend"' + (!activeFlow.bends?.length ? ' disabled' : '') + '>Remove last bend</button>',
+    ].join('') : '';
+    const choices = [...config.objects.map(object => [object.id, object.label || kinds[object.kind]]),
+      ...config.flows.map(flow => [flow.id, 'Flow · ' + [flow.from, flow.to]
+        .map(key => nodes.find(node => node.id === key)?.label ?? '?').join(' → ')])];
+
+    this.shadowRoot.innerHTML = `<style>
+      :host{display:block;color:var(--primary-text-color,#ecf5f6);font:14px system-ui,sans-serif}
+      .scene{position:relative}
+      .handles{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+      .handles circle{pointer-events:auto;cursor:grab;touch-action:none;fill:#183444;stroke:#b0dded;stroke-width:2}
+      .handles circle[data-current]{fill:#f7cd77;stroke:#20333a;stroke-width:3}
+      .handles circle:focus-visible{stroke:white;stroke-width:4;outline:none}
+      h3{font-size:15px;margin:12px 0 8px}
+      fieldset{padding:0;border:0;margin:12px 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(135px,1fr));gap:9px}
+      legend{font-weight:650;margin-bottom:7px}
+      label{display:grid;gap:4px;min-width:0}
+      .wide{grid-column:1/-1}
+      .check{display:flex;align-items:center}
+      input,select,button{box-sizing:border-box;min-height:34px;max-width:100%;border:1px solid var(--divider-color,#47616b);border-radius:6px;
+        background:var(--card-background-color,#1b3139);color:inherit;padding:5px 8px;font:inherit}
+      input[type="checkbox"]{min-height:0}
+      button{cursor:pointer}
+      button:disabled{opacity:.5;cursor:default}
+      .toolbar{display:grid;grid-template-columns:minmax(135px,1fr) auto auto;gap:8px;margin:10px 0}
+      .toolbar select{min-width:0}
+      .preview-options{display:flex;align-items:end;flex-wrap:wrap;gap:8px}
+      .preview-options input{min-width:110px}
+    </style>
+    <div class="scene"><${cardType}></${cardType}>
+      <svg class="handles" viewBox="0 0 ${width} ${height}" aria-label="Drag objects and route bends"></svg>
+    </div>
+    <div class="toolbar">
+      <select data-control="kind" aria-label="Object type">${Object.entries(kinds).map(([kind, title]) => option(kind, title)).join('')}</select>
+      <button data-action="object">Add object</button><button data-action="flow"${nodes.length < 2 ? ' disabled' : ''}>Add flow</button>
+    </div>
+    <label>Selected item<select data-control="selection">${option('', 'Choose an item', this.active || '')}
+      ${choices.map(([key, title]) => option(key, title, this.active)).join('')}</select></label>
+    ${active ? `<fieldset><legend>${activeObject ? kinds[activeObject.kind] : 'Flow'}</legend>
+      ${fields}<button data-action="delete">Remove ${activeObject ? 'object' : 'flow'}</button></fieldset>` : ''}
+    <fieldset><legend>Background and scale</legend>
+      <div class="wide">${input('Background image URL', 'image', config.image)}</div>
+      ${input('Width ÷ height', 'aspect', config.aspect, 'number', 'min=".5" max="5" step=".01"')}
+      ${input('Width in metres', 'width_m', config.width_m, 'number', 'min="1" max="2000" step=".1"')}
+      ${input('North clockwise from top (°)', 'north', config.north, 'number', 'min="0" max="359" step="1"')}
+    </fieldset>
+    <div class="preview-options">
+      <label>Shadow preview date<input data-control="date" type="date" value="${escape(this.previewDate)}"></label>
+      <label>Time (local device)<input data-control="time" type="range" min="0" max="1439" step="1" aria-label="Time of day"></label>
+      <output data-preview-time></output>
+      <button data-action="live">Live sun</button>
+    </div>`;
+    this.preview = this.shadowRoot.querySelector(cardType);
+    this.preview.hass = this._hass;
+    this.preview.setConfig(config);
+    const [hours, minutes] = this.previewTime.split(':').map(Number);
+    this.shadowRoot.querySelector('[data-control="time"]').value = hours * 60 + minutes;
+    this.updatePreview();
+    this.paintHandles();
+    const svg = this.shadowRoot.querySelector('.handles');
+    svg.addEventListener('pointerdown', event => this.startDrag(event));
+    svg.addEventListener('pointermove', event => this.moveDrag(event));
+    svg.addEventListener('pointerup', event => this.endDrag(event));
+    svg.addEventListener('pointercancel', event => this.endDrag(event));
+    svg.addEventListener('keydown', event => this.moveWithKeys(event));
+    this.shadowRoot.querySelectorAll('button[data-action]').forEach(button =>
+      button.addEventListener('click', () => this.act(button.dataset.action)));
+    this.shadowRoot.querySelectorAll('input[data-key],select[data-key]').forEach(field =>
+      field.addEventListener('change', () => this.change(field, active)));
+    this.shadowRoot.querySelector('[data-control="selection"]').addEventListener('change', event => {
+      this.active = event.target.value || null;
+      this.render();
+    });
+    this.shadowRoot.querySelector('[data-control="date"]').addEventListener('change', event => {
+      this.previewDate = event.target.value;
+      this.updatePreview();
+    });
+    this.shadowRoot.querySelector('[data-control="time"]').addEventListener('input', event => {
+      const minute = Number(event.target.value);
+      this.previewTime = [Math.floor(minute / 60), minute % 60].map(n => String(n).padStart(2, '0')).join(':');
+      if (!this.previewDate) {
+        const today = new Date();
+        this.previewDate = [today.getFullYear(), today.getMonth() + 1, today.getDate()]
+          .map(n => String(n).padStart(2, '0')).join('-');
+        this.shadowRoot.querySelector('[data-control="date"]').value = this.previewDate;
+      }
+      this.updatePreview();
+    });
+  }
+
+  updatePreview() {
+    const coordinate = this._hass?.config ?? {};
+    this.shadowRoot.querySelector('[data-preview-time]').textContent = this.previewDate ? this.previewTime : 'Live';
+    this.preview.previewSun = this.previewDate ? sunPosition(
+      new Date(`${this.previewDate}T${this.previewTime}`), coordinate.latitude, coordinate.longitude) : null;
+  }
+
+  paintHandles() {
+    const { height } = sceneSize(this.config);
+    const activeFlow = this.config.flows.find(flow => flow.id === this.active);
+    const handle = (object, key, text, current) => `<circle data-handle="${escape(key)}"
+      cx="${object.x * 10}" cy="${object.y * height / 100}" r="${current ? 9 : 7}"
+      tabindex="0" role="button" aria-label="${escape(text)}"${current ? ' data-current' : ''}/>`;
+    this.shadowRoot.querySelector('.handles').innerHTML =
+      this.config.objects.map(object => handle(object, object.id, 'Move ' + (object.label || kinds[object.kind]), object.id === this.active)).join('') +
+      (activeFlow?.bends ?? []).map((bend, index) => handle(bend, 'bend:' + index, 'Move bend ' + (index + 1), true)).join('');
+  }
+
+  pointFor(key) {
+    if (key.startsWith('bend:')) {
+      return this.config.flows.find(flow => flow.id === this.active)?.bends?.[Number(key.slice(5))];
+    }
+    return this.config.objects.find(object => object.id === key);
+  }
+
+  startDrag(event) {
+    const key = event.target.dataset.handle;
+    if (!key || !this.pointFor(key)) return;
+    this.drag = { key, pointer: event.pointerId, moved: false };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  }
+
+  moveDrag(event) {
+    if (this.drag?.pointer !== event.pointerId) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const point = this.pointFor(this.drag.key);
+    point.x = Math.round(clamp((event.clientX - rect.left) / rect.width * 100, 0, 100) * 10) / 10;
+    point.y = Math.round(clamp((event.clientY - rect.top) / rect.height * 100, 0, 100) * 10) / 10;
+    this.drag.moved = true;
+    this.preview.setConfig(this.config);
+    this.paintHandles();
+  }
+
+  endDrag(event) {
+    if (this.drag?.pointer !== event.pointerId) return;
+    const { key, moved } = this.drag;
+    this.drag = null;
+    if (!key.startsWith('bend:')) this.active = key;
+    this.render();
+    if (moved) this.emit();
+  }
+
+  moveWithKeys(event) {
+    const key = event.target.dataset.handle;
+    if (!key) return;
+    if (event.key === 'Enter' || event.key === ' ') {
+      event.preventDefault();
+      if (!key.startsWith('bend:')) this.active = key;
+      this.render();
+      this.focusHandle(key);
+      return;
+    }
+    const deltas = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    const delta = deltas[event.key];
+    const point = this.pointFor(key);
+    if (!delta || !point) return;
+    event.preventDefault();
+    point.x = clamp(point.x + delta[0], 0, 100);
+    point.y = clamp(point.y + delta[1], 0, 100);
+    this.render();
+    this.focusHandle(key);
+    this.emit();
+  }
+
+  focusHandle(key) {
+    [...this.shadowRoot.querySelectorAll('[data-handle]')].find(node => node.dataset.handle === key)?.focus();
+  }
+
+  change(field, active) {
+    if (!field.checkValidity()) {
+      field.reportValidity();
+      return;
+    }
+    const key = field.dataset.key;
+    const target = ['image', 'aspect', 'width_m', 'north'].includes(key) ? this.config : active;
+    if (!target || (field.type === 'number' && field.value === '')) return;
+    if ((key === 'from' && field.value === target.to) || (key === 'to' && field.value === target.from)) {
+      this.render();
+      return;
+    }
+    target[key] = field.type === 'number' ? Number(field.value)
+      : field.type === 'checkbox' ? field.checked : field.value;
+    this.render();
+    this.emit();
+  }
+
+  act(action) {
+    const { config } = this;
+    const flow = config.flows.find(item => item.id === this.active);
+    if (action === 'live') {
+      this.previewDate = '';
+      this.render();
+      return;
+    }
+    if (action === 'object') {
+      const kind = this.shadowRoot.querySelector('[data-control="kind"]').value;
+      const object = {
+        id: id(), kind, label: kinds[kind], x: 28 + (config.objects.length * 13) % 57,
+        y: 32 + (config.objects.length * 11) % 53,
+        ...(kind === 'solar' ? { size_x: 28, size_y: 17 } : {}),
+        ...(shadeObject(kind) ? { height_m: 1.5, diameter_m: kind === 'flue' ? .15 : .65 } : {}),
+        ...(kind === 'flue' ? { cap_diameter_m: .30, cap_height_m: .15 } : {}),
+      };
+      config.objects.push(object);
+      this.active = object.id;
+    } else if (action === 'flow') {
+      const [from, to] = config.objects.filter(object => !shadeObject(object.kind));
+      if (!to) return;
+      const newFlow = { id: id(), from: from.id, to: to.id, entity: '', bends: [] };
+      config.flows.push(newFlow);
+      this.active = newFlow.id;
+    } else if (action === 'delete') {
+      config.objects = config.objects.filter(item => item.id !== this.active);
+      config.flows = config.flows.filter(item =>
+        item.id !== this.active && item.from !== this.active && item.to !== this.active);
+      this.active = null;
+    } else if (flow && action === 'bend') {
+      const from = flow.bends?.at(-1) ?? config.objects.find(node => node.id === flow.from);
+      const to = config.objects.find(node => node.id === flow.to);
+      (flow.bends ??= []).push({ x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 });
+    } else if (flow && action === 'unbend') {
+      flow.bends?.pop();
+    }
+    this.render();
+    this.emit();
+  }
+
+  emit() {
+    this.dispatchEvent(new CustomEvent('config-changed', {
+      detail: { config: structuredClone(this.config) }, bubbles: true, composed: true,
+    }));
+  }
+}
+
+customElements.define(cardType, SolarShadeFlowCard);
+customElements.define(cardType + '-editor', SolarShadeFlowEditor);
+window.customCards = window.customCards || [];
+window.customCards.push({
+  type: cardType,
+  name: 'Solar Shade & Flow Card',
+  description: 'Place your energy readings and live flows on a background, with optional roof shadows.',
+  preview: false,
+  documentationURL: 'https://github.com/jaymunro/solar-shade-flow-card',
+});
