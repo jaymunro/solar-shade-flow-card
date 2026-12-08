@@ -56,6 +56,8 @@ This example assumes all three inputs already report **watts**, solar generation
 
 Add the sensor to your Home Assistant YAML configuration. If you already have a `template:` key, add the sensor to that list. The availability check treats missing inputs as unavailable rather than showing a zero estimate. [Home Assistant Template integration](https://www.home-assistant.io/integrations/template/)
 
+<!-- {% raw %} -->
+
 ```yaml
 template:
   - sensor:
@@ -75,5 +77,7 @@ template:
           {% set charging = [-battery, 0] | max %}
           {{ [surplus, charging] | min }}
 ```
+
+<!-- {% endraw %} -->
 
 Check the template in **Developer tools → Template** and confirm the resulting sensor's entity ID in **States**. Assign it to a line from **Solar** to **Battery**. Since the estimate is nonnegative, leave **Reverse positive direction** off. Use a distinct line style or a clearly labeled display to distinguish estimates from meter readings.
