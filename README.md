@@ -38,6 +38,18 @@ Set a date and move the time slider to preview shadows, or choose **Live sun** t
 
 ## Set up your card
 
+Choose an object based on what it represents on your dashboard.
+
+| Object | When to choose it |
+| --- | --- |
+| Solar array | A group of panels you want to draw on the roof and link to a solar production reading. |
+| Battery | A home battery with a charge or discharge power reading and an optional charge level. |
+| Grid | The connection to the electricity grid. Use your grid import/export power reading. |
+| House | Your whole-home power reading. The card displays the entity you choose. |
+| Load | A separately measured consumer, such as an EV charger, heat pump or hot-water cylinder. Loads are displayed independently of the House reading. |
+| Chimney | A masonry chimney or similar obstruction with a square footprint that casts a shadow. |
+| Metal flue | A round pipe that casts a shadow. You can also set the size of its rain cap. |
+
 Add objects, select the object where a flow should start, and press **Add flow**. Click the destination on the image or choose it from the list. Drag the object to move it and use the bend handles to route its flow. Assign existing Home Assistant entities to the readings and flows. Save through the normal dashboard editor.
 
 Use **Upload photo** to choose a JPEG, PNG or GIF. Home Assistant stores the original in its image store, and the card saves a reference to it. **Download photo** saves the source image without the card's overlays. The standalone demo keeps the uploaded image in memory for the open demo session. An image URL such as `/local/my-roof.jpg` also works.
