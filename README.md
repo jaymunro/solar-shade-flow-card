@@ -11,6 +11,15 @@ A Home Assistant dashboard card for drawing your own energy flow diagram on a ba
 
 </details>
 
+<details>
+<summary>See the editor and shadow preview</summary>
+
+![Card editor showing the roof and cast shadows above background setup, scale calibration and shadow preview controls.](shadow-preview.jpg)
+
+Edited screenshot with example readings. Set a date and move the time slider to preview shadows, or choose **Live sun** to return to the current sun position.
+
+</details>
+
 ## Try the demo
 
 Open `demo.html` in a browser. It comes with a fictional roof and test readings. Switch between **Solar and battery** and **Grid and house only** to try both configurations.
@@ -59,4 +68,4 @@ This version projects shadows onto a flat plane. Roof pitch and multiple roof fa
 
 The card code is available under the [MIT licence](LICENSE).
 
-Demo backgrounds use [LINZ imagery](https://data.linz.govt.nz/layer/123118-christchurch-0075m-urban-aerial-photos-2025/) from Environment Canterbury ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), cropped for the screenshot and illustrated for the animation, both with card overlays.
+Demo backgrounds use [LINZ imagery](https://data.linz.govt.nz/layer/123118-christchurch-0075m-urban-aerial-photos-2025/) from Environment Canterbury ([CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)), cropped or illustrated and shown with card overlays.
