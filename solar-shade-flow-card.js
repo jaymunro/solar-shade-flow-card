@@ -16,7 +16,7 @@ const colors = {
   solar: '#f5cf75', battery: '#8de2b8', grid: '#8acafa', house: '#f1f6fc',
   load: '#c5b2f8', chimney: '#c2b3a2', flue: '#c2b3a2',
 };
-const defaults = { image: '', aspect: 1.67, width_m: 20, scale_calibrated: false, north: 0, show_north: false, objects: [], flows: [] };
+const defaults = { image: '', aspect: 1.67, width_m: 20, scale_calibrated: false, north: 0, show_north: false, objects: [], flows: [], roof_sections: [] };
 const shadeObject = kind => kind === 'chimney' || kind === 'flue';
 const escape = value => String(value ?? '').replace(/[&<>"']/g,
   character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
@@ -160,6 +160,146 @@ function flowMarkup(path, flow, index, label) {
     ${label ? `<path class="flow-info-hit" d="${path}" data-flow-info="${index}" role="button"
       tabindex="0" aria-label="${escape(label)}" aria-expanded="false" aria-controls="flow-details"/>` : ''}
   </g>`;
+}
+
+const roofShapes = { flat: 'Flat', shed: 'Single slope', gable: 'Gable', hip: 'Hip' };
+const roofPoint = (point, { width, height }) => [point[0] * width, point[1] * height];
+const roofVector = (a, b) => [b[0] - a[0], b[1] - a[1]];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1];
+const alongRoof = (point, vector, length) => point.map((value, axis) => value + vector[axis] * length);
+const roofPoints = points => points.map(point => point.map(value => value.toFixed(2)).join(',')).join(' ');
+
+function roofFrame(section, scene) {
+  const points = section?.points;
+  if (points?.length !== 3 || !points.every(point => Array.isArray(point) && point.length === 2 &&
+    point.every(value => Number.isFinite(value) && value >= 0 && value <= 1))) return null;
+  const [origin, end, opposite] = points.map(point => roofPoint(point, scene));
+  const edge = roofVector(origin, end);
+  const width = Math.hypot(...edge);
+  if (width < 5) return null;
+  const u = edge.map(value => value / width);
+  const normal = [-u[1], u[0]];
+  const depth = dot(roofVector(origin, opposite), normal);
+  if (Math.abs(depth) < 5) return null;
+  const v = normal.map(value => value * Math.sign(depth));
+  const height = Math.abs(depth);
+  const fromLocal = ([x, y]) => alongRoof(alongRoof(origin, u, x), v, y);
+  const boundary = [[0, 0], [width, 0], [width, height], [0, height]];
+  return { origin, u, v, width, height, fromLocal, boundary };
+}
+
+// Clip a convex polygon at a line, keeping the side where distance is nonnegative.
+function cutRoofPolygon(points, distance) {
+  return points.flatMap((end, index) => {
+    const start = points[(index + points.length - 1) % points.length];
+    const a = distance(start), b = distance(end);
+    const kept = b >= -1e-7 ? [end] : [];
+    if ((a < -1e-7) !== (b < -1e-7)) {
+      const fraction = a / (a - b);
+      kept.unshift(alongRoof(start, roofVector(start, end), fraction));
+    }
+    return kept;
+  });
+}
+
+function roofSections(config, scene) {
+  const scale = scene.width / Math.max(1, Number(config.width_m) || 20);
+  return (Array.isArray(config.roof_sections) ? config.roof_sections : []).flatMap((section, index) => {
+    const frame = roofFrame(section, scene);
+    if (!frame) return [];
+    const { origin, u, v, width, height, boundary, fromLocal } = frame;
+    const kind = Object.hasOwn(roofShapes, section.kind) ? section.kind : 'gable';
+    const pitch = clamp(Number(section.pitch) || 0, 0, 65);
+    const slope = Math.tan(radians(pitch));
+    const eaveZ = clamp(Number(section.eave_m) || 0, 0, 30) * scale;
+    const sides = [
+      [0, slope, 0], [0, -slope, height * slope],
+      [slope, 0, 0], [-slope, 0, width * slope],
+    ];
+    const ridgeAlongFirst = section.ridge === 'first' || (section.ridge !== 'across' && width >= height);
+    // On a hip, the lowest of all four rising planes sets the ridge and hips.
+    const planes = kind === 'flat' || !slope ? [[0, 0, 0]]
+      : kind === 'shed' ? [sides[[1, 0, 3, 2][section.high] ?? 0]]
+        : kind === 'hip' ? sides : sides.slice(ridgeAlongFirst ? 0 : 2, ridgeAlongFirst ? 2 : 4);
+    const faces = planes.map(([xSlope, ySlope, intercept], faceIndex) => {
+      const local = planes.reduce((polygon, [a, b, c]) => cutRoofPolygon(
+        polygon, ([x, y]) => (a - xSlope) * x + (b - ySlope) * y + c - intercept,
+      ), boundary);
+      const gradient = [u[0] * xSlope + v[0] * ySlope, u[1] * xSlope + v[1] * ySlope];
+      const heightAt = point => eaveZ + intercept + dot(gradient, roofVector(origin, point));
+      return { id: 'roof-face-' + index + '-' + faceIndex, points: local.map(fromLocal), gradient, heightAt };
+    });
+    return [{ ...frame, index, points: boundary.map(fromLocal), faces }];
+  });
+}
+
+function roofHeight(sections, point) {
+  let height = 0;
+  for (const section of sections) {
+    const relative = roofVector(section.origin, point);
+    const x = dot(relative, section.u), y = dot(relative, section.v);
+    if (x < 0 || y < 0 || x > section.width || y > section.height) continue;
+    height = Math.max(height, Math.min(...section.faces.map(face => face.heightAt(point))));
+  }
+  return height;
+}
+
+function roofShadowHull(points) {
+  const sorted = [...points].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  const half = ordered => {
+    const hull = [];
+    for (const point of ordered) {
+      while (hull.length >= 2) {
+        const a = roofVector(hull.at(-2), hull.at(-1));
+        const b = roofVector(hull.at(-1), point);
+        if (a[0] * b[1] - a[1] * b[0] > 1e-7) break;
+        hull.pop();
+      }
+      hull.push(point);
+    }
+    return hull.slice(0, -1);
+  };
+  return half(sorted).concat(half(sorted.reverse()));
+}
+
+function castRoofShadow(caster, face, away, rise) {
+  const rate = rise + dot(face.gradient, away);
+  if (rate <= .005) return '';
+  return caster.map(([rim, bottom, top]) => {
+    const projected = [];
+    const add = (point, z) => {
+      const distance = (z - face.heightAt(point)) / rate;
+      if (distance >= -1e-7) projected.push(alongRoof(point, away, Math.min(2400, Math.max(0, distance))));
+    };
+    for (const z of [bottom, top]) {
+      const aboveRoof = cutRoofPolygon(rim, point => z - face.heightAt(point));
+      aboveRoof.forEach(point => add(point, z));
+    }
+    for (const point of rim) {
+      const z = face.heightAt(point);
+      if (z > bottom && z < top) add(point, z);
+    }
+    const hull = roofShadowHull(projected);
+    return hull.length < 3 ? '' : '<polygon points="' + roofPoints(hull) + '"/>';
+  }).join('');
+}
+
+function roofCasters(objects, config, scene, sections) {
+  const scale = scene.width / Math.max(1, Number(config.width_m) || 20);
+  return objects.map(object => {
+    const centre = roofPoint([object.x / 100, object.y / 100], scene);
+    const base = roofHeight(sections, centre);
+    const top = base + Math.max(0, Number(object.height_m) || 0) * scale;
+    const diameter = Math.max(.05, Number(object.diameter_m) || .15);
+    const corners = object.kind === 'chimney' ? [[-1, -1], [1, -1], [1, 1], [-1, 1]]
+      : Array.from({ length: 8 }, (_, index) => [Math.cos(index * Math.PI / 4), Math.sin(index * Math.PI / 4)]);
+    const rim = width => corners.map(offset => alongRoof(centre, offset, width * scale / 2));
+    const cap = object.kind === 'flue' ? Math.max(0, Number(object.cap_diameter_m) || 0) : 0;
+    const capHeight = Math.max(0, Number(object.cap_height_m) || 0) * scale;
+    if (!cap) return [[rim(diameter), base, top]];
+    const capBase = Math.max(base, top - capHeight);
+    return [[rim(diameter), base, capBase], [rim(cap), capBase, top]];
+  });
 }
 
 function shadowMarkup(object, config, sun, height) {
@@ -417,6 +557,7 @@ class SolarShadeFlowCard extends HTMLElement {
     this.shadowRoot.querySelector('#cloud-tint').setAttribute('opacity', (daylight * .18 * amount).toFixed(3));
     this.shadowRoot.querySelector('#shadows').setAttribute('opacity', (.53 - .37 * amount).toFixed(3));
     this.shadowRoot.querySelector('#shadow-softness').setAttribute('stdDeviation', (1.2 + 2.6 * amount).toFixed(2));
+    this.shadowRoot.querySelector('#roof-light').setAttribute('opacity', (daylight * (1 - .84 * amount)).toFixed(3));
     const status = this.shadowRoot.querySelector('.cloud-status');
     if (status) {
       status.hidden = source === 'Off';
@@ -428,11 +569,16 @@ class SolarShadeFlowCard extends HTMLElement {
   paint() {
     if (!this.config || !this.isConnected) return;
     for (const animation of this.animations) animation?.cancel();
-    const { width, height } = sceneSize(this.config);
+    const scene = sceneSize(this.config);
+    const { width, height } = scene;
     const image = imageUrl(this.config.image);
     const interactive = !this.hasAttribute('data-editor-preview');
     this.shadowKey = '';
     this.cloudPaintKey = '';
+    this.roofSections = roofSections(this.config, scene);
+    this.roofFaces = this.roofSections.flatMap(section => section.faces);
+    this.shadeObjects = this.config.objects.filter(object => shadeObject(object.kind));
+    this.roofCasters = this.roofFaces.length ? roofCasters(this.shadeObjects, this.config, scene, this.roofSections) : [];
     this.openFlow = null;
     const paths = this.config.flows.map(flow => flowPath(flow, this.config.objects, { width, height }));
     const titles = new Map(this.config.objects.map(object => [object.id, objectTitle(object)]));
@@ -484,12 +630,18 @@ class SolarShadeFlowCard extends HTMLElement {
       <defs>
         <pattern id="grid" width="30" height="30" patternUnits="userSpaceOnUse"><path d="M30 0H0V30" fill="none" stroke="#a5bdc71f"/></pattern>
         <filter id="shade-blur" x="-20%" y="-20%" width="140%" height="140%" filterUnits="userSpaceOnUse"><feGaussianBlur id="shadow-softness" stdDeviation="1.2"/></filter>
+        ${this.roofFaces.length ? `<mask id="unmapped-roof" maskUnits="userSpaceOnUse" x="0" y="0" width="${width}" height="${height}">
+          <rect width="${width}" height="${height}" fill="white"/>
+          ${this.roofSections.map(section => `<polygon points="${roofPoints(section.points)}" fill="black"/>`).join('')}
+        </mask>` : ''}
+        ${this.roofFaces.map(face => `<clipPath id="${face.id}"><polygon points="${roofPoints(face.points)}"/></clipPath>`).join('')}
       </defs>
       <rect width="100%" height="100%" fill="#182930"/><rect width="100%" height="100%" fill="url(#grid)"/>
       ${image ? `<image href="${escape(image)}" width="100%" height="100%" preserveAspectRatio="none"/>` : ''}
       <rect id="sunlight-tint" width="100%" height="100%" fill="#ffc677" opacity="0"/>
       <rect id="cloud-tint" width="100%" height="100%" fill="#506c87" opacity="0"/>
       <g id="night" opacity="0"><rect width="100%" height="100%" fill="#071627"/></g>
+      <g id="roof-light" opacity="0" pointer-events="none"></g>
       ${this.config.objects.filter(object => object.kind === 'solar').map(object =>
         `<rect ${arrayRect(object, height)}
           fill="#264955aa" stroke="#a4cfdd" stroke-width="2"/>`).join('')}
@@ -638,8 +790,7 @@ class SolarShadeFlowCard extends HTMLElement {
     if (this.shadowKey !== key) {
       this.shadowKey = key;
       const { height } = sceneSize(this.config);
-      this.shadowRoot.querySelector('#shadows').innerHTML = this.config.objects
-        .filter(object => shadeObject(object.kind)).map(object => shadowMarkup(object, this.config, sun, height)).join('');
+      this.updateRoofShadows(sun, height);
       this.shadowRoot.querySelector('#night').setAttribute('opacity',
         Number.isFinite(sun?.elevation) ? clamp((4 - sun.elevation) / 20, 0, .5) : 0);
     }
@@ -706,6 +857,31 @@ class SolarShadeFlowCard extends HTMLElement {
     });
     this.updateFlowDetails();
   }
+
+  updateRoofShadows(sun, height) {
+    const shadows = this.shadowRoot.querySelector('#shadows');
+    const illumination = this.shadowRoot.querySelector('#roof-light');
+    const flat = this.shadeObjects.map(object => shadowMarkup(object, this.config, sun, height)).join('');
+    if (!flat || !this.roofFaces.length) shadows.innerHTML = flat;
+    if (!this.roofFaces.length || !(sun?.elevation > 0) || !Number.isFinite(sun.azimuth)) {
+      illumination.innerHTML = '';
+      return;
+    }
+    const direction = radians(sun.azimuth + northAngle(this.config));
+    const elevation = radians(sun.elevation);
+    const away = [-Math.sin(direction), Math.cos(direction)];
+    const rise = Math.tan(elevation);
+    shadows.innerHTML = `<g mask="url(#unmapped-roof)">${flat}</g>` + this.roofFaces.map(face =>
+      `<g clip-path="url(#${face.id})">${this.roofCasters.map(caster => castRoofShadow(caster, face, away, rise)).join('')}</g>`
+    ).join('');
+    illumination.innerHTML = this.roofFaces.map(face => {
+      const light = (Math.sin(elevation) + Math.cos(elevation) * dot(face.gradient, away)) / Math.hypot(1, ...face.gradient);
+      const difference = Math.max(0, light) - Math.sin(elevation);
+      const tint = difference > 0 ? '#ffda9f' : '#172d48';
+      const opacity = clamp(Math.abs(difference) * .46, 0, .25);
+      return `<polygon points="${roofPoints(face.points)}" fill="${tint}" opacity="${opacity.toFixed(3)}"/>`;
+    }).join('');
+  }
 }
 
 const option = (value, title, selected) =>
@@ -758,6 +934,10 @@ class SolarShadeFlowEditor extends HTMLElement {
     this.active = null;
     this.draft = null;
     this.calibration = null;
+    this.roofEditing = false;
+    this.roofIndex = 0;
+    this.roofDraft = null;
+    this.roofMessage = '';
     this.unfilteredEntities = new Set();
     this.scaleStatus = '';
     this.photoStatus = '';
@@ -770,6 +950,7 @@ class SolarShadeFlowEditor extends HTMLElement {
     this.config = {
       ...defaults,
       ...structuredClone(config),
+      roof_sections: Array.isArray(config.roof_sections) ? structuredClone(config.roof_sections) : [],
       scale_calibrated: config.scale_calibrated ?? (Number.isFinite(Number(config.width_m)) && Number(config.width_m) > 0),
     };
     this.render();
@@ -809,6 +990,9 @@ class SolarShadeFlowEditor extends HTMLElement {
     const pointCount = calibration?.points.length ?? 0;
     const scalePrompt = ['Click the first point on the photo.', 'Click the second point on the photo.',
       'Enter the real distance between the two points.'][pointCount];
+    const roofPrompt = this.roofDraft && (this.roofMessage || (this.roofDraft.rotated
+      ? ['Click one end of a roof edge.', 'Click the other end of that edge.', 'Click the opposite roof edge.']
+      : ['Click one corner of the roof section.', 'Click the diagonally opposite corner.'])[this.roofDraft.points.length]);
     const draft = this.draft;
     const nodeOptions = (current, exclude = '') => nodes
       .filter(node => node.id !== exclude)
@@ -913,6 +1097,9 @@ class SolarShadeFlowEditor extends HTMLElement {
       .handles .measurement-hit{cursor:crosshair}
       .handles .measurement-line,.handles .measurement-point{fill:none;stroke:#f7cd77;stroke-width:3;vector-effect:non-scaling-stroke}
       .handles .measurement-point{fill:#183444}
+      .handles .roof-outline{fill:#84e3f01a;stroke:#84e3f0;stroke-width:2;vector-effect:non-scaling-stroke}
+      .handles .roof-selected{fill:#ffc96224;stroke:#ffd484}
+      .handles .roof-first-edge{stroke:#ffd484;stroke-width:4;vector-effect:non-scaling-stroke}
       .scene-prompt{position:absolute;inset-block-start:8px;inset-inline-start:8px;margin:0;
         color:#eef6fa;background:#102128ed;padding:5px 9px;border-radius:6px;pointer-events:none}
       .handles .flow-hit{pointer-events:stroke;cursor:pointer;fill:none;stroke:transparent;stroke-width:20;vector-effect:non-scaling-stroke}
@@ -978,9 +1165,14 @@ class SolarShadeFlowEditor extends HTMLElement {
       </label>
       <p class="wide hint">Live shadows use Home Assistant’s Sun entity. The preview uses the Home Assistant location and your device’s time zone.</p>
     </fieldset>
+    <div class="photo-actions">
+      <button data-action="roof-edit" aria-expanded="${this.roofEditing}">${this.roofEditing ? 'Finish roof setup' : 'Set up roof shape'}</button>
+    </div>
+    ${this.roofEditing ? this.roofControls() : ''}
     <div class="scene"><${cardType} data-editor-preview></${cardType}>
       <svg class="handles" viewBox="0 0 ${width} ${height}"${draft ? ' data-picking' : ''} aria-label="Select flows or move objects and bends"></svg>
       ${calibration ? `<p class="scene-prompt" role="status">${scalePrompt}</p>` : ''}
+      ${roofPrompt ? `<p class="scene-prompt" role="status">${roofPrompt}</p>` : ''}
     </div>
     <div class="toolbar">
       <select data-control="kind" aria-label="Object type" aria-describedby="object-kind-help">${Object.entries(kinds).map(([kind, title]) => option(kind, title)).join('')}</select>
@@ -1071,6 +1263,8 @@ class SolarShadeFlowEditor extends HTMLElement {
     });
     this.shadowRoot.querySelectorAll('input[data-key],select[data-key]').forEach(field =>
       field.addEventListener('change', () => this.change(field, active)));
+    this.shadowRoot.querySelectorAll('[data-roof-field]').forEach(field =>
+      field.addEventListener('change', () => this.changeRoof(field)));
     this.shadowRoot.querySelectorAll('.entity-choice').forEach(container => {
       const search = container.querySelector('[data-entity-search]');
       const filter = container.querySelector('[data-entity-filter]');
@@ -1194,16 +1388,171 @@ class SolarShadeFlowEditor extends HTMLElement {
     if (changed) this.emit();
   }
 
+  roofControls() {
+    const sections = this.config.roof_sections;
+    const current = sections[this.roofIndex];
+    const draft = this.roofDraft;
+    const imperial = this.usesImperialLengths();
+    const factor = imperial ? feetInMetres : 1;
+    return `<fieldset aria-label="Roof shape setup">
+      <legend>Roof shape</legend>
+      <p class="wide hint">Add one section per roof. Pick the shape and pitch after placing it.
+        The highlighted edge is the first edge of the selected section.</p>
+      ${draft ? `<button data-action="roof-cancel">Cancel placement</button>` : `<div class="wide photo-actions">
+        <button data-action="roof-new">Add roof section</button>
+        <button data-action="roof-rotate">Draw a rotated section</button>
+        ${current ? '<button data-action="roof-redraw">Redraw selected section</button>' : ''}
+      </div>`}
+      ${sections.length && !draft ? `<label class="wide">Roof section<select data-roof-field="selection">
+        ${sections.map((section, index) => option(String(index),
+          section.label || 'Roof section ' + (index + 1), String(this.roofIndex))).join('')}
+      </select></label>` : ''}
+      ${current && !draft ? `<label>Name<input data-roof-field="label" value="${escape(current.label || '')}"></label>
+        <label>Shape<select data-roof-field="kind">
+          ${Object.entries(roofShapes).map(([key, title]) => option(key, title, current.kind)).join('')}
+        </select></label>
+        ${current.kind !== 'flat' ? `<label>Pitch<select data-roof-field="pitch">
+          ${option('15', 'Shallow (15°)', String(current.pitch))}
+          ${option('30', 'Medium (30°)', String(current.pitch))}
+          ${option('45', 'Steep (45°)', String(current.pitch))}
+          ${option('custom', 'Custom pitch', [15, 30, 45].includes(current.pitch) ? '' : 'custom')}
+        </select></label>` : ''}
+        ${current.kind === 'gable' ? `<label>Ridge direction<select data-roof-field="ridge">
+          ${option('auto', 'Along the longer side', current.ridge || 'auto')}
+          ${option('first', 'Along the highlighted edge', current.ridge)}
+          ${option('across', 'Across the highlighted edge', current.ridge)}
+        </select></label>` : ''}
+        ${current.kind === 'shed' ? `<label>High edge<select data-roof-field="high">
+          ${['Highlighted edge', 'Opposite edge', 'Start of highlighted edge', 'End of highlighted edge']
+            .map((title, index) => option(String(index), title, String(current.high ?? 0))).join('')}
+        </select></label>` : ''}
+        <details class="wide">
+          <summary>Exact measurements</summary>
+          <div class="object-fields">
+            ${current.kind !== 'flat' ? `<label>Exact pitch (°)<input type="number" data-roof-field="pitch-exact"
+              min="1" max="65" step="any" required value="${current.pitch}"></label>` : ''}
+            <label>Eave height above lowest section (${imperial ? 'ft' : 'm'})
+              <input type="number" data-roof-field="eave_m" step="any" min="0" max="${30 / factor}"
+                value="${numberInUnit(current.eave_m || 0, factor)}" required>
+            </label>
+          </div>
+        </details>
+        <button data-action="roof-remove">Remove selected section</button>` : ''}
+    </fieldset>`;
+  }
+
+  actOnRoof(action) {
+    const sections = this.config.roof_sections;
+    let changed = false;
+    this.roofMessage = '';
+    if (action === 'roof-edit') {
+      this.roofEditing = !this.roofEditing;
+      this.roofDraft = null;
+      this.calibration = null;
+      this.draft = null;
+    } else if (action === 'roof-cancel') this.roofDraft = null;
+    else if (action === 'roof-remove') {
+      sections.splice(this.roofIndex, 1);
+      this.roofIndex = Math.max(0, Math.min(this.roofIndex, sections.length - 1));
+      changed = true;
+    } else {
+      const index = action === 'roof-redraw' ? this.roofIndex : sections.length;
+      const rotated = action === 'roof-rotate' || Boolean(sections[index]?.rotated);
+      this.roofDraft = { index, rotated, points: [] };
+    }
+    this.render();
+    if (this.roofDraft) this.shadowRoot.querySelector('.scene').scrollIntoView({ block: 'center' });
+    if (changed) this.emit();
+  }
+
+  changeRoof(field) {
+    if (!field.reportValidity()) return;
+    const key = field.dataset.roofField;
+    if (key === 'selection') {
+      this.roofIndex = Number(field.value);
+      this.render();
+      return;
+    }
+    if (key === 'pitch' && field.value === 'custom') {
+      const exact = this.shadowRoot.querySelector('[data-roof-field="pitch-exact"]');
+      exact.closest('details').open = true;
+      exact.focus();
+      return;
+    }
+    const section = this.config.roof_sections[this.roofIndex];
+    if (!section) return;
+    if (key === 'pitch' || key === 'pitch-exact') section.pitch = Number(field.value);
+    else if (key === 'high') section.high = Number(field.value);
+    else if (key === 'eave_m') section.eave_m = Number(field.value) * (this.usesImperialLengths() ? feetInMetres : 1);
+    else section[key] = field.value;
+    this.render();
+    this.emit();
+  }
+
+  pickRoofPoint(event) {
+    const { left, top, width, height } = event.currentTarget.getBoundingClientRect();
+    if (width <= 0 || height <= 0) return;
+    const draft = this.roofDraft;
+    const point = [clamp((event.clientX - left) / width, 0, 1), clamp((event.clientY - top) / height, 0, 1)];
+    const points = [...draft.points, point];
+    const scene = sceneSize(this.config);
+    if (points.length === 2 && draft.rotated &&
+      Math.hypot(...roofVector(roofPoint(points[0], scene), roofPoint(points[1], scene))) < 5) {
+      this.roofMessage = 'Choose a point farther from the first end of the edge.';
+      this.render();
+      return;
+    }
+    if (points.length < (draft.rotated ? 3 : 2)) {
+      draft.points = points;
+      this.roofMessage = '';
+      this.render();
+      return;
+    }
+    if (!draft.rotated) {
+      const [x, y] = points[0];
+      const [a, b] = points[1];
+      points.splice(0, 2, [Math.min(x, a), Math.min(y, b)], [Math.max(x, a), Math.min(y, b)], [Math.max(x, a), Math.max(y, b)]);
+    }
+    const sections = this.config.roof_sections;
+    const section = { kind: 'gable', pitch: 30, ...sections[draft.index], points, rotated: draft.rotated };
+    const frame = roofFrame(section, scene);
+    if (!frame || frame.boundary.map(frame.fromLocal).some(([x, y]) =>
+      x < -1 || x > scene.width + 1 || y < -1 || y > scene.height + 1)) {
+      this.roofMessage = 'Choose a wider section that fits inside the photo.';
+      this.render();
+      return;
+    }
+    sections[draft.index] = section;
+    this.roofIndex = draft.index;
+    this.roofDraft = null;
+    this.roofMessage = '';
+    this.render();
+    this.emit();
+  }
+
   paintHandles() {
     const scene = sceneSize(this.config);
     const { width, height } = scene;
     const overlay = this.shadowRoot.querySelector('.handles');
-    const background = `<rect class="canvas-hit${this.calibration ? ' measurement-hit' : ''}" width="${width}" height="${height}"/>`;
+    const background = `<rect class="canvas-hit${this.calibration || this.roofDraft ? ' measurement-hit' : ''}" width="${width}" height="${height}"/>`;
     if (this.calibration) {
       const points = this.calibration.points.map(point => [point.x * width, point.y * height]);
       const line = points.length === 2 ? `<path class="measurement-line" d="M ${points[0].join(' ')} L ${points[1].join(' ')}"/>` : '';
       overlay.innerHTML = background + line + points.map(([x, y]) =>
         `<circle class="measurement-point" cx="${x}" cy="${y}" r="7"/>`).join('');
+      return;
+    }
+    if (this.roofEditing) {
+      const sections = roofSections(this.config, scene);
+      overlay.innerHTML = background + sections.map(section => {
+        const picked = section.index === this.roofIndex;
+        return section.faces.map(face => `<polygon class="roof-outline${picked ? ' roof-selected' : ''}"
+          points="${roofPoints(face.points)}"/>`).join('') + (picked
+          ? `<polyline class="roof-first-edge" points="${roofPoints(section.points.slice(0, 2))}"/>` : '');
+      }).join('') + (this.roofDraft?.points ?? []).map(point => {
+        const [x, y] = roofPoint(point, scene);
+        return `<circle class="measurement-point" cx="${x}" cy="${y}" r="7"/>`;
+      }).join('');
       return;
     }
     const { objects, flows } = this.config;
@@ -1247,6 +1596,10 @@ class SolarShadeFlowEditor extends HTMLElement {
   }
 
   selectAt(event) {
+    if (this.roofEditing) {
+      if (this.roofDraft) this.pickRoofPoint(event);
+      return;
+    }
     if (this.calibration) {
       this.pickScalePoint(event);
       return;
@@ -1472,6 +1825,10 @@ class SolarShadeFlowEditor extends HTMLElement {
 
   act(action) {
     const { config } = this;
+    if (action.startsWith('roof-')) {
+      this.actOnRoof(action);
+      return;
+    }
     const flow = config.flows.find(item => item.id === this.active);
     if (action === 'reset-flow-color' && flow) {
       delete flow.color;
@@ -1490,6 +1847,8 @@ class SolarShadeFlowEditor extends HTMLElement {
       return;
     }
     if (action === 'measure-scale' || action === 'reset-scale') {
+      this.roofEditing = false;
+      this.roofDraft = null;
       this.calibration = { points: [] };
       this.scaleStatus = '';
       this.draft = null;
