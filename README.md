@@ -22,7 +22,7 @@ Edited screenshot with example readings. Set a date and move the time slider to 
 
 ## Try the demo
 
-Open `demo.html` in a browser. It comes with a fictional roof and test readings. Switch between **Solar and battery** and **Grid and house only** to try both configurations.
+[Open the interactive demo](https://jaymunro.github.io/solar-shade-flow-card/demo.html). It comes with a fictional roof and test readings. Switch between **Solar and battery** and **Grid and house only** to try both configurations.
 
 ## Install with Marketplace or HACS
 
