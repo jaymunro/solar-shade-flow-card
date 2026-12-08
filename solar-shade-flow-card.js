@@ -697,27 +697,34 @@ class SolarShadeFlowEditor extends HTMLElement {
       return lengthInput(label, key, activeObject[key] * extent / 100, minimum, extent,
         { disabled: !config.scale_calibrated });
     };
-    const fields = activeObject ? [
-      input('Name', 'label', activeObject.label),
-      layoutInput('Left', 'x'),
-      layoutInput('Top', 'y'),
-      ...(shadeObject(activeObject.kind) ? [
-        lengthInput('Total height', 'height_m', activeObject.height_m, .05, 30),
-        lengthInput(activeObject.kind === 'chimney' ? 'Width' : 'Shaft diameter',
-          'diameter_m', activeObject.diameter_m, .05, 30, { small: true }),
-        ...(activeObject.kind === 'flue' ? [
-          lengthInput('Cap diameter', 'cap_diameter_m', activeObject.cap_diameter_m, 0, 30, { small: true }),
-          lengthInput('Cap height', 'cap_height_m', activeObject.cap_height_m, 0, 30, { small: true }),
-        ] : []),
-      ] : [
-        entity('Reading entity', 'entity', activeObject.entity, 'power'),
-        ...(activeObject.kind === 'battery' ? [entity('Charge level entity', 'secondary_entity', activeObject.secondary_entity, 'charge')] : []),
-        ...(activeObject.kind === 'solar' ? [
-          layoutInput('Array width', 'size_x', .01),
-          layoutInput('Array height', 'size_y', .01),
-        ] : []),
-      ]),
-    ].join('') : activeFlow ? `
+    const positionHint = config.scale_calibrated
+      ? 'Left and top measure from the image edges to the centre of the object.'
+      : `Set the image scale to edit positions and sizes in ${imperial ? 'feet' : 'metres'}. You can still drag objects on the image.`;
+    const fields = activeObject ? `
+      <div class="wide object-fields">
+        ${input('Name', 'label', activeObject.label)}
+        ${layoutInput('Left', 'x')}
+        ${layoutInput('Top', 'y')}
+      </div>
+      <p class="wide hint">${positionHint}</p>
+      ${shadeObject(activeObject.kind) ? `
+        <div class="wide object-fields">
+          ${lengthInput('Total height', 'height_m', activeObject.height_m, .05, 30)}
+          ${lengthInput(activeObject.kind === 'chimney' ? 'Width' : 'Shaft diameter',
+            'diameter_m', activeObject.diameter_m, .05, 30, { small: true })}
+          ${activeObject.kind === 'flue' ? `
+            ${lengthInput('Cap diameter', 'cap_diameter_m', activeObject.cap_diameter_m, 0, 30, { small: true })}
+            ${lengthInput('Cap height', 'cap_height_m', activeObject.cap_height_m, 0, 30, { small: true })}` : ''}
+        </div>` : `
+        ${activeObject.kind === 'solar' ? `
+          <div class="wide object-fields">
+            ${layoutInput('Array width', 'size_x', .01)}
+            ${layoutInput('Array height', 'size_y', .01)}
+          </div>` : ''}
+        <div class="wide object-fields">
+          ${entity('Reading entity', 'entity', activeObject.entity, 'power')}
+          ${activeObject.kind === 'battery' ? entity('Charge level entity', 'secondary_entity', activeObject.secondary_entity, 'charge') : ''}
+        </div>`}` : activeFlow ? `
       <div class="wide flow-fields">${endpoint('From', 'from')}${endpoint('To', 'to')}</div>
       <div class="wide">${entity('Power entity', 'entity', activeFlow.entity, 'flow')}</div>
       <div class="wide flow-fields">
@@ -737,9 +744,6 @@ class SolarShadeFlowEditor extends HTMLElement {
         <button data-action="unbend"${activeFlow.bends?.length ? '' : ' disabled'}>Remove last bend</button>
         <button data-action="delete">Remove flow</button>
       </div>` : '';
-    const positionHint = activeObject ? `<p class="wide hint">${config.scale_calibrated
-      ? 'Left and top measure from the image edges to the centre of the object.'
-      : `Set the image scale to edit positions and sizes in ${imperial ? 'feet' : 'metres'}. You can still drag objects on the image.`}</p>` : '';
     const badgeControls = activeObject?.kind === 'solar' ? `<p class="wide hint">Drag the badge to place it on or beside the array.</p>
       <button class="wide" data-action="center-badge"${activeObject.badge_offset ? '' : ' disabled'}>Centre badge on array</button>` : '';
     const choices = [...config.objects.map(object => [object.id, object.label || kinds[object.kind]]),
@@ -777,7 +781,8 @@ class SolarShadeFlowEditor extends HTMLElement {
       .entity-choice{display:grid;gap:4px;min-width:0}
       .entity-choice>select{width:100%;min-width:0}
       .wide{grid-column:1/-1}
-      .flow-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:10px}
+      .object-fields,.flow-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10rem),1fr));gap:10px}
+      .object-fields{align-items:start}
       .flow-fields .check{align-items:flex-start;align-self:start}
       .check{display:flex;align-items:center;align-self:center}
       .check>input{flex:none;width:auto}
@@ -831,7 +836,7 @@ class SolarShadeFlowEditor extends HTMLElement {
     </fieldset>` : `<fieldset><legend>Selected item${activeObject ? ' · ' + kinds[activeObject.kind] : activeFlow ? ' · Flow' : ''}</legend>
       <label class="wide">Choose an object or flow<select data-control="selection">${option('', 'Choose an item', this.active || '')}
         ${choices.map(([key, title]) => option(key, title, this.active)).join('')}</select></label>
-      ${fields}${positionHint}${badgeControls}${activeObject ? '<button data-action="delete">Remove object</button>' : ''}
+      ${fields}${badgeControls}${activeObject ? '<button data-action="delete">Remove object</button>' : ''}
     </fieldset>`}
     <fieldset><legend>Flow display</legend>
       ${input('Minimum flow power (W)', 'minimum_flow_w', minimumFlowWatts(config), 'number', 'min="0" step="any" required')}
