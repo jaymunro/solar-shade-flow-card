@@ -575,9 +575,26 @@ class SolarShadeFlowEditor extends HTMLElement {
       .toolbar select{min-width:135px;flex:1}
       .hint{margin:0;color:var(--secondary-text-color,#c3d1d5);font-size:13px}
       .error{color:var(--error-color,#ff9c9e)}
-      .preview-options{display:flex;align-items:end;flex-wrap:wrap;gap:8px}
-      .preview-options input{min-width:110px}
+      .shadow-preview{margin-block-start:0}
+      .preview-options{display:flex;flex-wrap:wrap;align-items:end;gap:10px}
+      .preview-date{flex:1 1 9rem}
+      .preview-time{display:grid;gap:4px;min-width:0;flex:2 1 12rem}
+      .preview-time-heading{display:flex;flex-wrap:wrap;justify-content:space-between;gap:4px 8px}
+      [data-preview-time]{font-variant-numeric:tabular-nums}
+      .preview-options input{margin:0}
+      .preview-options input[type="range"]{padding-inline:0}
     </style>
+    <fieldset class="shadow-preview"><legend>Shadow preview</legend>
+      <div class="wide preview-options">
+        <label class="preview-date">Date<input data-control="date" type="date" value="${escape(this.previewDate)}"></label>
+        <label class="preview-time">
+          <span class="preview-time-heading">Time (local device)<span data-preview-time></span></span>
+          <input data-control="time" type="range" min="0" max="1439" step="1" aria-label="Time of day">
+        </label>
+        <button data-action="live">Live sun</button>
+      </div>
+      <p class="wide hint">Live shadows use Home Assistant’s Sun entity. The preview uses the Home Assistant location and your device’s time zone.</p>
+    </fieldset>
     <div class="scene"><${cardType}></${cardType}>
       <svg class="handles" viewBox="0 0 ${width} ${height}"${draft ? ' data-picking' : ''} aria-label="Select flows or move objects and bends"></svg>
       ${calibration ? `<p class="scene-prompt" role="status">${scalePrompt}</p>` : ''}
@@ -624,15 +641,6 @@ class SolarShadeFlowEditor extends HTMLElement {
         <input data-scale-distance type="number" inputmode="decimal" min=".01" step="any" required></label>
         <button data-action="apply-scale">Apply scale</button>` : ''}
       ${calibration || this.scaleStatus ? `<p class="wide hint" role="status" data-scale-status>${escape(this.scaleStatus || scalePrompt)}</p>` : ''}
-    </fieldset>
-    <fieldset><legend>Shadow preview</legend>
-      <div class="wide preview-options">
-        <label>Date<input data-control="date" type="date" value="${escape(this.previewDate)}"></label>
-        <label>Time (local device)<input data-control="time" type="range" min="0" max="1439" step="1" aria-label="Time of day"></label>
-        <output data-preview-time></output>
-        <button data-action="live">Live sun</button>
-      </div>
-      <p class="wide hint">Live shadows use Home Assistant’s Sun entity. The preview uses the Home Assistant location and your device’s time zone.</p>
     </fieldset>`;
     this.preview = this.shadowRoot.querySelector(cardType);
     this.preview.hass = this._hass;
