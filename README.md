@@ -2,6 +2,8 @@
 
 A Home Assistant dashboard card for drawing your own energy flow diagram on a background image. A grid and a house are enough to get started. Solar panels, batteries and shadow-casting objects are optional.
 
+![Solar Shade & Flow Card showing sample solar, grid, home and battery flows on a fictional roof](demo-preview.svg)
+
 ## Try the demo
 
 Open `demo.html` in a browser. It comes with a fictional roof and test readings. Switch between **Solar and battery** and **Grid and house only** to try both configurations.
