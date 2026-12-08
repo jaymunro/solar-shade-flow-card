@@ -11,9 +11,11 @@ Open `demo.html` in a browser. It comes with a fictional roof and test readings.
 1. Copy `solar-shade-flow-card.js` into Home Assistant's `config/www/` directory.
 2. Under **Settings → Dashboards → Resources**, add `/local/solar-shade-flow-card.js` as a JavaScript module.
 3. In a dashboard, choose **Add card → Solar Shade & Flow Card**.
-4. Add objects and connect them using **Add flow**. Drag the handles to place objects and bends. Assign an existing Home Assistant entity to each reading or flow. Save through the normal dashboard editor.
+4. Add objects, select the object where a flow should start, and press **Add flow**. Click the destination on the image or choose it from the list. Drag anywhere on the object to move it and use the bend handles to route its flow. Assign existing Home Assistant entities to the readings and flows. Save through the normal dashboard editor.
 
-For the background, enter an image URL such as `/local/my-roof.jpg`. Set the image's width-to-height ratio, the real width it covers in metres and where north is relative to the top of the image. Arrow keys move a focused handle. Enter opens the selected object's controls.
+Use **Upload photo** to choose a JPEG, PNG or GIF. Home Assistant stores the original in its image store, and the card saves a reference to it. **Download photo** saves the source image without the card's overlays. The standalone demo keeps the uploaded image in memory for the open demo session. An image URL such as `/local/my-roof.jpg` also works.
+
+Under **Background scale and orientation**, set the real width shown and the direction of north. Use 0° for north at the top of the image, or 90° for north at the right. Uploading a photo fills in its aspect ratio. Arrow keys move a focused object or bend. Enter opens the selected object's controls.
 
 Click or tap a flow line to select it in the editor, or focus it and press Enter. To route it along the grid, turn on **Horizontal and vertical only**. Both routing modes use rounded bends.
 
