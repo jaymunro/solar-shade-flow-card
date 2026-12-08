@@ -19,6 +19,8 @@ Under **Background scale and orientation**, set the real width shown and the dir
 
 Uploading a photo fills in its aspect ratio. If you know a shorter distance in the photo, choose **Calibrate from two points**, click its endpoints, enter the distance in metres and apply it. The card works out the full image width and height using the image proportions. Use a top-down image for best results.
 
+After setting the scale, the editor shows object positions and solar array width and height in metres. Positions measure from the image edges to the object's centre. Items stay anchored to the same spot on the image if you recalibrate the scale.
+
 Click empty space to clear the current selection. Arrow keys move a focused object or bend. Enter opens the selected object's controls.
 
 Click or tap a flow line to select it in the editor, or focus it and press Enter. To route it along the grid, turn on **Horizontal and vertical only**. Both routing modes use rounded bends.
