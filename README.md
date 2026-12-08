@@ -15,6 +15,8 @@ Open `demo.html` in a browser. It comes with a fictional roof and test readings.
 
 For the background, enter an image URL such as `/local/my-roof.jpg`. Set the image's width-to-height ratio, the real width it covers in metres and where north is relative to the top of the image. Arrow keys move a focused handle. Enter opens the selected object's controls.
 
+Click or tap a flow line to select it in the editor, or focus it and press Enter. To route it along the grid, turn on **Horizontal and vertical only**. Both routing modes use rounded bends.
+
 A flow reads its selected power sensor in W, kW or MW. Its sign sets direction and its magnitude controls pulse speed. Use **Reverse positive direction** if your sensor uses the opposite sign convention. Load and device readings are display-only.
 
 Add a chimney or a metal flue and enter its dimensions to preview its shadow. Live mode reads Home Assistant's `sun.sun`. The date and time controls preview another instant using the Home Assistant location and the viewing device's local time zone.
