@@ -18,7 +18,7 @@
 <body>
 <main>
   <h1>Solar Shade &amp; Flow Card</h1>
-  <p>Click an object or flow to select it. To connect two objects, select the start, choose Add flow, then click the destination. The readings are fictional.</p>
+  <p>Select a flow line to try different colours, patterns and glow. To connect two objects, select the start, choose Add flow, then click the destination. The readings are fictional.</p>
   <nav><button id="solar">Solar and battery</button><button id="grid">Grid and house only</button></nav>
   <solar-shade-flow-card-editor></solar-shade-flow-card-editor>
   <output id="status" aria-live="polite"></output>
@@ -43,9 +43,12 @@ window.addEventListener('DOMContentLoaded', () => {
     { id:'flue', kind:'flue', label:'Metal flue', x:57,y:42,height_m:1.6,diameter_m:.15,cap_diameter_m:.3,cap_height_m:.15 },
   ];
   const flows = [
-    { id:'generation', from:'solar', to:'house', entity:'sensor.demo_solar', orthogonal:true, bends:[{x:40,y:59},{x:47,y:59}] },
-    { id:'mains', from:'grid', to:'house', entity:'sensor.demo_grid', bends:[{x:75,y:67}] },
-    { id:'storage', from:'house', to:'battery', entity:'sensor.demo_battery', bends:[{x:47,y:80},{x:18,y:80}] },
+    { id:'generation', from:'solar', to:'house', entity:'sensor.demo_solar', orthogonal:true, color:'#f5cf75', pattern:'dashed', glow:true,
+      bends:[{x:40,y:59},{x:47,y:59}] },
+    { id:'mains', from:'grid', to:'house', entity:'sensor.demo_grid', color:'#8acafa', pattern:'solid',
+      bends:[{x:75,y:67}] },
+    { id:'storage', from:'house', to:'battery', entity:'sensor.demo_battery', color:'#8de2b8', pattern:'dotted', glow:true,
+      bends:[{x:47,y:80},{x:18,y:80}] },
   ];
   const status = document.querySelector('#status');
   const show = full => {
