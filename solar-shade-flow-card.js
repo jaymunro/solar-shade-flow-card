@@ -154,6 +154,19 @@ function formatPower(watts) {
   return Math.abs(watts) >= 1000 ? `${powerLabels.format(watts / 1000)} kW` : `${powerLabels.format(watts)} W`;
 }
 
+const powerDirections = {
+  grid: { positive: 'Import', negative: 'Export' },
+  battery: { positive: 'Out', negative: 'In' },
+};
+
+function formatBadgePower(object, watts) {
+  const directions = powerDirections[object.kind];
+  if (!directions) return formatPower(watts);
+  if (watts === 0) return '0 W';
+  const positive = (watts > 0) !== (object.reverse_power === true);
+  return `${formatPower(Math.abs(watts))} ${positive ? directions.positive : directions.negative}`;
+}
+
 function minimumFlowWatts(config) {
   const watts = Number(config.minimum_flow_w ?? defaultMinimumFlowWatts);
   return config.minimum_flow_w === '' || !Number.isFinite(watts) || watts < 0 ? defaultMinimumFlowWatts : watts;
@@ -1046,7 +1059,7 @@ class SolarShadeFlowCard extends HTMLElement {
       const format = reading => this._hass?.formatEntityState?.(reading) ??
         `${reading.state} ${reading.attributes?.unit_of_measurement ?? ''}`.trim();
       const watts = powerInWatts(state);
-      const primary = watts === null ? state && format(state) : formatPower(watts);
+      const primary = watts === null ? state && format(state) : formatBadgePower(object, watts);
       const capacity = solarCapacityWatts(object);
       const outputPercent = capacity !== null && watts !== null ? watts / capacity * 100 : null;
       const parts = [primary, extra && format(extra),
@@ -1313,7 +1326,11 @@ class SolarShadeFlowEditor extends HTMLElement {
         <div class="wide object-fields">
           ${entity('Reading entity', 'entity', activeObject.entity, 'power')}
           ${activeObject.kind === 'battery' ? entity('Charge level entity', 'secondary_entity', activeObject.secondary_entity, 'charge') : ''}
-        </div>`}`}` : activeFlow ? `
+        </div>
+        ${Object.hasOwn(powerDirections, activeObject.kind) ? `<label class="wide check">
+          <input data-key="reverse_power" type="checkbox"${activeObject.reverse_power === true ? ' checked' : ''}>
+          Positive power means ${powerDirections[activeObject.kind].negative.toLowerCase()}
+        </label>` : ''}`}`}` : activeFlow ? `
       <div class="wide flow-fields">${endpoint('From', 'from')}${endpoint('To', 'to')}</div>
       <div class="wide">${entity('Power entity', 'entity', activeFlow.entity, 'flow')}</div>
       <div class="wide flow-fields">
