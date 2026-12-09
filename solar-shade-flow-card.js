@@ -1319,7 +1319,7 @@ class SolarShadeFlowEditor extends HTMLElement {
       <p class="wide hint">Live shadows use Home Assistant’s Sun entity. The preview uses the Home Assistant location and your device’s time zone.</p>
     </fieldset>
     <div class="roof-toolbar">
-      <p class="hint" id="roof-setup-hint">Set roof pitch for more accurate shadows.</p>
+      <p class="hint" id="roof-setup-hint">Model how sunlight and shadows fall on your roof.</p>
       <button type="button" data-action="roof-edit" aria-expanded="${this.roofEditing}" aria-describedby="roof-setup-hint">${this.roofEditing ? 'Finish roof setup' : 'Set up roof shape'}</button>
     </div>
     ${this.roofEditing ? this.roofControls() : ''}
