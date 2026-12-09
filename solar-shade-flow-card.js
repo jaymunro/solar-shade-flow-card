@@ -1216,7 +1216,10 @@ class SolarShadeFlowEditor extends HTMLElement {
       ...config.flows.map(flow => [flow.id, flowName(flow)])];
 
     this.shadowRoot.innerHTML = `<style>
-      :host{display:block;color:var(--primary-text-color,#ecf5f6);font:14px system-ui,sans-serif}
+      :host{display:block;color:var(--primary-text-color,#ecf5f6);font:14px system-ui,sans-serif;
+        --editor-surface:var(--card-background-color,#1b3139);
+        --editor-control-border:var(--divider-color,#47616b);
+        --editor-control-border:color-mix(in srgb,currentColor 23%,var(--editor-surface))}
       .scene{position:relative}
       .handles{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
       .handles .canvas-hit{fill:transparent;pointer-events:all}
@@ -1268,8 +1271,15 @@ class SolarShadeFlowEditor extends HTMLElement {
       .flow-fields .check{align-items:flex-start;align-self:start}
       .check{display:flex;align-items:center;align-self:center}
       .check>input{flex:none;width:auto}
-      input,select,button,.download{box-sizing:border-box;min-height:34px;max-width:100%;border:1px solid var(--divider-color,#47616b);border-radius:6px;
-        background:var(--card-background-color,#1b3139);color:inherit;padding:5px 8px;font:inherit}
+      input,select,button,.download{box-sizing:border-box;min-height:34px;max-width:100%;color:inherit;font:inherit}
+      :where(input:not([type="range"],[type="checkbox"],[type="file"]),select,button,.download){
+        border:1px solid var(--editor-control-border);border-radius:6px;padding:5px 8px;
+        background:var(--editor-surface);background:color-mix(in srgb,currentColor 5%,var(--editor-surface))}
+      :is(button,.download){background:color-mix(in srgb,currentColor 9%,var(--editor-surface))}
+      @media(hover:hover){
+        :is(button:not(:disabled),.download):hover{background:color-mix(in srgb,currentColor 14%,var(--editor-surface))}
+      }
+      :is(input,select,button,.download):focus-visible{outline:2px solid var(--primary-color,#82d5f2);outline-offset:2px}
       fieldset>button{align-self:end;justify-self:start;white-space:normal}
       .download{display:inline-flex;align-items:center;text-decoration:none}
       input[type="checkbox"]{min-height:0}
@@ -1282,6 +1292,8 @@ class SolarShadeFlowEditor extends HTMLElement {
       .hint{margin:0;color:var(--secondary-text-color,#c3d1d5);font-size:13px}
       .error{color:var(--error-color,#ff9c9e)}
       .shadow-preview{margin-block-start:0}
+      .roof-toolbar{display:flex;justify-content:flex-end;margin:0 0 12px}
+      .roof-toolbar button[aria-expanded="true"]{background:color-mix(in srgb,currentColor 14%,var(--editor-surface))}
       .preview-options{display:flex;flex-wrap:wrap;align-items:end;gap:10px}
       .preview-date{flex:1 1 9rem}
       .preview-time{display:grid;gap:4px;min-width:0;flex:2 1 12rem}
@@ -1304,8 +1316,8 @@ class SolarShadeFlowEditor extends HTMLElement {
       </label>
       <p class="wide hint">Live shadows use Home Assistant’s Sun entity. The preview uses the Home Assistant location and your device’s time zone.</p>
     </fieldset>
-    <div class="photo-actions">
-      <button data-action="roof-edit" aria-expanded="${this.roofEditing}">${this.roofEditing ? 'Finish roof setup' : 'Set up roof shape'}</button>
+    <div class="roof-toolbar">
+      <button type="button" data-action="roof-edit" aria-expanded="${this.roofEditing}">${this.roofEditing ? 'Finish roof setup' : 'Set up roof shape'}</button>
     </div>
     ${this.roofEditing ? this.roofControls() : ''}
     <div class="scene"><${cardType} data-editor-preview></${cardType}>
