@@ -1,7 +1,7 @@
 const cardType = 'solar-shade-flow-card';
 const kinds = {
   solar: 'Solar array', battery: 'Battery', grid: 'Grid', house: 'House',
-  load: 'Load', chimney: 'Chimney', flue: 'Metal flue',
+  load: 'Load', bus: 'Power bus', chimney: 'Chimney', flue: 'Metal flue',
 };
 const kindDescriptions = {
   solar: 'A group of panels on the roof linked to a solar production reading.',
@@ -9,12 +9,13 @@ const kindDescriptions = {
   grid: 'The grid connection, linked to your import and export power reading.',
   house: 'Your whole-home power reading.',
   load: 'A separately measured device, such as an EV charger or heat pump.',
+  bus: 'A junction that totals its connected power flows. Tap its badge to see inputs and outputs.',
   chimney: 'A square chimney or other obstruction that casts a shadow.',
   flue: 'A round pipe that casts a shadow, with an optional rain cap.',
 };
 const colors = {
   solar: '#f5cf75', battery: '#8de2b8', grid: '#8acafa', house: '#f1f6fc',
-  load: '#c5b2f8', chimney: '#c2b3a2', flue: '#c2b3a2',
+  load: '#c5b2f8', bus: '#c5b2f8', chimney: '#c2b3a2', flue: '#c2b3a2',
 };
 const defaults = { image: '', aspect: 1.67, width_m: 20, scale_calibrated: false, north: 0, show_north: false, objects: [], flows: [], roof_sections: [] };
 const shadeObject = kind => kind === 'chimney' || kind === 'flue';
@@ -159,6 +160,34 @@ function minimumFlowWatts(config) {
 }
 
 const flowReversed = (flow, watts) => (watts < 0) !== Boolean(flow.reverse);
+
+function busPower(id, flows, states, titles) {
+  const summary = { incoming: [], outgoing: [], idle: [], unavailable: [], input: 0, output: 0 };
+  for (const flow of flows) {
+    const fromBus = flow.from === id;
+    if (fromBus === (flow.to === id)) continue;
+    const label = titles.get(fromBus ? flow.to : flow.from) ?? 'Unknown object';
+    const watts = powerInWatts(states[flow.entity]);
+    if (watts === null) {
+      summary.unavailable.push({ label, value: flow.entity ? 'Unavailable' : 'No power entity' });
+    } else if (watts === 0) {
+      summary.idle.push({ label, value: '0 W' });
+    } else if (fromBus === flowReversed(flow, watts)) {
+      summary.input += Math.abs(watts);
+      summary.incoming.push({ label, value: formatPower(Math.abs(watts)) });
+    } else {
+      summary.output += Math.abs(watts);
+      summary.outgoing.push({ label, value: formatPower(Math.abs(watts)) });
+    }
+  }
+  summary.hasReadings = Boolean(summary.incoming.length || summary.outgoing.length || summary.idle.length);
+  return summary;
+}
+
+function busBadge(summary) {
+  if (!summary.hasReadings) return summary.unavailable.length ? 'Unavailable' : 'No flows';
+  return `${formatPower(summary.output)} out${summary.unavailable.length ? ' · partial' : ''}`;
+}
 
 function flowMarkup(path, flow, index, label) {
   if (!path) return '';
@@ -739,10 +768,11 @@ class SolarShadeFlowCard extends HTMLElement {
     this.roofFaces = visibleRoofFaces(this.roofSections);
     this.shadeObjects = this.config.objects.filter(object => shadeObject(object.kind));
     this.roofCasters = this.roofFaces.length ? roofCasters(this.shadeObjects, this.config, scene, this.roofSections) : [];
-    this.openFlow = null;
+    this.openDetails = null;
+    this.detailRows = '';
     const paths = this.config.flows.map(flow => flowPath(flow, this.config.objects, { width, height }));
-    const titles = new Map(this.config.objects.map(object => [object.id, objectTitle(object)]));
-    this.flowEndpoints = this.config.flows.map(flow => [titles.get(flow.from), titles.get(flow.to)]);
+    this.objectTitles = new Map(this.config.objects.map(object => [object.id, objectTitle(object)]));
+    this.flowEndpoints = this.config.flows.map(flow => [this.objectTitles.get(flow.from), this.objectTitles.get(flow.to)]);
     this.shadowRoot.innerHTML = `<style>
       :host{display:block}
       ha-card{position:relative;display:block;overflow:hidden;border-radius:var(--ha-card-border-radius,14px);background:#15232a}
@@ -769,8 +799,9 @@ class SolarShadeFlowCard extends HTMLElement {
       .flow[data-active] .flow-glow-wide{opacity:.07}
       .flow .flow-info-hit{stroke:transparent;stroke-width:24;vector-effect:non-scaling-stroke;pointer-events:stroke}
       .flow .flow-info-hit:focus-visible,.flow .flow-info-hit[aria-expanded="true"]{stroke:#e1f2fd44;outline:none}
-      [data-flow-info],[data-entity-object]{cursor:pointer}
-      [data-entity-object]:focus-visible{stroke:#fff;stroke-width:3;outline:none}
+      [data-flow-info],[data-entity-object],[data-bus-info]{cursor:pointer}
+      [data-entity-object]:focus-visible,[data-bus-info]:focus-visible,[data-bus-info][aria-expanded="true"]{
+        stroke:#fff;stroke-width:3;outline:none}
       .label{font-size:16px;fill:#eef6fa;font-weight:600}
       .reading{font-size:20px;fill:white;font-weight:700;font-variant-numeric:tabular-nums}
       .reading[data-multiple]{font-size:16px}
@@ -784,6 +815,9 @@ class SolarShadeFlowCard extends HTMLElement {
         padding:8px 36px 8px 11px;border:1px solid #a8ddef;border-radius:8px;background:#112229;color:#eef6fa;
         font:14px system-ui,sans-serif;overflow-wrap:anywhere;box-shadow:0 2px 8px #0008}
       .flow-details p{margin:3px 0 0;font-variant-numeric:tabular-nums}
+      .bus-details h4{margin:8px 0 3px;font:600 13px system-ui,sans-serif}
+      .bus-details dl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;margin:0}
+      .bus-details dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
       .flow-details button{position:absolute;inset-block-start:3px;inset-inline-end:3px;min-width:30px;min-height:30px;
         padding:0;border:0;border-radius:5px;background:transparent;color:inherit;font:20px system-ui,sans-serif;cursor:pointer}
       .flow-details button:focus-visible{outline:2px solid #a8ddef}
@@ -821,11 +855,14 @@ class SolarShadeFlowCard extends HTMLElement {
         const entity = object.entity || object.secondary_entity;
         const charge = hasChargeMeter(object);
         const chargeAction = interactive && charge;
+        const bus = object.kind === 'bus';
         const textX = charge ? -chargeMeterSpace / 2 : 0;
         return `<g transform="translate(${badge.x} ${badge.y})">
           <title>${escape(badge.title)}</title>
           <rect ${badgeRect(badge, 0, 0)} fill="#112229" stroke="${color}"
-            ${interactive && entity ? `data-entity-object="${index}" role="button" tabindex="0"
+            ${interactive && bus ? `data-bus-info="${index}" role="button" tabindex="0" aria-expanded="false"
+              aria-controls="flow-details" aria-label="${escape(`Show ${badge.title} inputs and outputs`)}"`
+              : interactive && entity ? `data-entity-object="${index}" role="button" tabindex="0"
               aria-label="${escape(`Show ${badge.title} entity details`)}"` : ''}/>
           <text class="label">${badge.lines.map((line, row) =>
             `<tspan x="${textX}" y="${20 - badge.height / 2 + row * 17}">${escape(line)}</tspan>`).join('')}</text>
@@ -849,9 +886,10 @@ class SolarShadeFlowCard extends HTMLElement {
         <path d="M22 7 30 31 22 26 14 31Z" fill="#f7cd77"/>
       </g>
       <text x="22" y="44">N</text>
-    </svg>` : ''}${interactive ? `<div class="flow-details" id="flow-details" hidden role="region" aria-label="Flow details">
-      <strong data-flow-direction></strong><p data-flow-power></p>
-      <button type="button" data-dismiss-flow aria-label="Close flow details">×</button>
+    </svg>` : ''}${interactive ? `<div class="flow-details" id="flow-details" hidden role="region" aria-labelledby="detail-title">
+      <strong id="detail-title" data-flow-direction></strong><p data-flow-power></p>
+      <div class="bus-details"></div>
+      <button type="button" data-dismiss-flow aria-label="Close details">×</button>
     </div>` : ''}${this.config.cloud?.show_status ? '<output class="cloud-status" hidden></output>' : ''}</ha-card>`;
     const blur = this.shadowRoot.querySelector('#shade-blur');
     Object.entries({ x: -30, y: -30, width: width + 60, height: height + 60 })
@@ -876,22 +914,22 @@ class SolarShadeFlowCard extends HTMLElement {
 
   activateDetails(event) {
     const keyboard = event.type === 'keydown';
-    if (keyboard && event.key === 'Escape' && this.openFlow) {
+    if (keyboard && event.key === 'Escape' && this.openDetails) {
       event.stopPropagation();
-      this.closeFlowDetails(true);
+      this.closeDetails(true);
       return;
     }
     if (keyboard && event.key !== 'Enter' && event.key !== ' ') return;
-    const hit = event.target.closest('[data-flow-info], [data-entity-object]');
+    const hit = event.target.closest('[data-flow-info], [data-entity-object], [data-bus-info]');
     if (!hit) {
-      if (!keyboard && this.openFlow && event.target.closest('[data-dismiss-flow]')) this.closeFlowDetails(true);
-      else if (!keyboard && !event.target.closest('.flow-details')) this.closeFlowDetails();
+      if (!keyboard && this.openDetails && event.target.closest('[data-dismiss-flow]')) this.closeDetails(true);
+      else if (!keyboard && !event.target.closest('.flow-details')) this.closeDetails();
       return;
     }
     event.preventDefault();
     event.stopPropagation();
     if (hit.hasAttribute('data-entity-object')) {
-      this.closeFlowDetails();
+      this.closeDetails();
       const object = this.config.objects[hit.dataset.entityObject];
       const entityId = hit.hasAttribute('data-charge-details') ? object.secondary_entity : object.entity || object.secondary_entity;
       this.dispatchEvent(new CustomEvent('hass-more-info', {
@@ -899,19 +937,19 @@ class SolarShadeFlowCard extends HTMLElement {
       }));
       return;
     }
-    if (this.openFlow === hit) {
-      this.closeFlowDetails(keyboard);
+    if (this.openDetails === hit) {
+      this.closeDetails(keyboard);
       return;
     }
-    this.closeFlowDetails();
-    this.openFlow = hit;
+    this.closeDetails();
+    this.openDetails = hit;
     hit.setAttribute('aria-expanded', 'true');
     const box = this.getBoundingClientRect();
     const target = hit.getBoundingClientRect();
     const x = (keyboard ? target.left + target.width / 2 : event.clientX) - box.left;
     const y = (keyboard ? target.top + target.height / 2 : event.clientY) - box.top;
     const details = this.shadowRoot.getElementById('flow-details');
-    this.updateFlowDetails();
+    this.updateDetails();
     details.hidden = false;
     details.style.left = `${clamp(x - details.offsetWidth / 2, 8, Math.max(8, box.width - details.offsetWidth - 8))}px`;
     const above = y - details.offsetHeight - 10;
@@ -919,29 +957,54 @@ class SolarShadeFlowCard extends HTMLElement {
     if (keyboard) details.querySelector('[data-dismiss-flow]').focus();
   }
 
-  closeFlowDetails(restoreFocus = false) {
-    if (!this.openFlow) return;
-    this.openFlow.setAttribute('aria-expanded', 'false');
+  closeDetails(restoreFocus = false) {
+    if (!this.openDetails) return;
+    const previous = this.openDetails;
+    previous.setAttribute('aria-expanded', 'false');
     this.shadowRoot.getElementById('flow-details').hidden = true;
-    const previous = this.openFlow;
-    this.openFlow = null;
+    this.openDetails = null;
     if (restoreFocus) previous.focus();
   }
 
-  updateFlowDetails() {
-    if (!this.openFlow) return;
-    const index = this.openFlow.dataset.flowInfo;
-    const flow = this.config.flows[index];
-    const watts = powerInWatts(this._hass?.states?.[flow.entity]);
-    const [from, to] = this.flowEndpoints[index];
-    const direction = !watts ? `${from} ↔ ${to}` : flowReversed(flow, watts) ? `${to} → ${from}` : `${from} → ${to}`;
-    const reading = watts === null ? (flow.entity ? 'Power reading unavailable' : 'No power entity assigned')
-      : watts === 0 ? '0 W · No power flow' : formatPower(watts);
+  updateDetails() {
+    if (!this.openDetails) return;
+    const { busInfo, flowInfo } = this.openDetails.dataset;
+    let heading;
+    let reading;
+    let rows = '';
+    if (busInfo !== undefined) {
+      const object = this.config.objects[busInfo];
+      const summary = this.busSummaries.get(object.id);
+      const balance = Math.round((summary.input - summary.output) * 100) / 100;
+      heading = objectTitle(object);
+      reading = summary.hasReadings
+        ? `${summary.unavailable.length ? 'Measured balance' : 'Balance'} (in − out) · ${balance > 0 ? '+' : ''}${formatPower(balance)}`
+        : summary.unavailable.length ? 'Power readings unavailable' : 'No connected flows';
+      const group = (label, entries, showEmpty = false) => {
+        if (!entries.length) return showEmpty ? `<h4>${label}</h4>` : '';
+        const readings = entries.map(({ label, value }) => `<dt>${escape(label)}</dt><dd>${escape(value)}</dd>`).join('');
+        return `<h4>${label}</h4><dl>${readings}</dl>`;
+      };
+      rows = group(`Inputs · ${formatPower(summary.input)}`, summary.incoming, summary.hasReadings) +
+        group(`Outputs · ${formatPower(summary.output)}`, summary.outgoing, summary.hasReadings) +
+        group('Idle', summary.idle) + group('Missing readings', summary.unavailable);
+    } else {
+      const flow = this.config.flows[flowInfo];
+      const watts = powerInWatts(this._hass?.states?.[flow.entity]);
+      const [from, to] = this.flowEndpoints[flowInfo];
+      heading = !watts ? `${from} ↔ ${to}` : flowReversed(flow, watts) ? `${to} → ${from}` : `${from} → ${to}`;
+      reading = watts === null ? (flow.entity ? 'Power reading unavailable' : 'No power entity assigned')
+        : watts === 0 ? '0 W · No power flow' : formatPower(watts);
+    }
     const details = this.shadowRoot.getElementById('flow-details');
     const title = details.querySelector('[data-flow-direction]');
     const power = details.querySelector('[data-flow-power]');
-    if (title.textContent !== direction) title.textContent = direction;
+    if (title.textContent !== heading) title.textContent = heading;
     if (power.textContent !== reading) power.textContent = reading;
+    if (this.detailRows !== rows) {
+      details.querySelector('.bus-details').innerHTML = rows;
+      this.detailRows = rows;
+    }
   }
 
   updateReadings() {
@@ -957,8 +1020,15 @@ class SolarShadeFlowCard extends HTMLElement {
         Number.isFinite(sun?.elevation) ? clamp((4 - sun.elevation) / 20, 0, .5) : 0);
     }
     this.updateCloudLighting(sun);
+    this.busSummaries = new Map();
     this.shadowRoot.querySelectorAll('[data-object]').forEach(node => {
       const object = this.config.objects[node.dataset.object];
+      if (object.kind === 'bus') {
+        const summary = busPower(object.id, this.config.flows, states, this.objectTitles);
+        this.busSummaries.set(object.id, summary);
+        this.updateBadgeReading(node, busBadge(summary), Boolean(summary.unavailable.length && summary.hasReadings));
+        return;
+      }
       const state = states[object.entity];
       const extra = states[object.secondary_entity];
       const meter = node.parentElement.querySelector('.charge-meter');
@@ -982,18 +1052,7 @@ class SolarShadeFlowCard extends HTMLElement {
       const parts = [primary, extra && format(extra),
         Number.isFinite(outputPercent) ? `${labels.format(outputPercent)}%` : null].filter(Boolean);
       const reading = parts.join(' · ') || '—';
-      const multiple = parts.length > 1;
-      if (node.textContent === reading && node.hasAttribute('data-multiple') === multiple) return;
-      node.textContent = reading;
-      node.toggleAttribute('data-multiple', multiple);
-      const available = Number(node.dataset.availableWidth);
-      if (measureText(reading, multiple ? 16 : 20, 700) > available) {
-        node.setAttribute('textLength', available);
-        node.setAttribute('lengthAdjust', 'spacingAndGlyphs');
-      } else {
-        node.removeAttribute('textLength');
-        node.removeAttribute('lengthAdjust');
-      }
+      this.updateBadgeReading(node, reading, parts.length > 1);
     });
     const minimum = minimumFlowWatts(this.config);
     const speed = flowSpeed(this.config);
@@ -1022,7 +1081,21 @@ class SolarShadeFlowCard extends HTMLElement {
       if (animation.playbackRate !== rate) animation.updatePlaybackRate(rate);
       if (animation.playState !== 'running') animation.play();
     });
-    this.updateFlowDetails();
+    this.updateDetails();
+  }
+
+  updateBadgeReading(node, reading, multiple) {
+    if (node.textContent === reading && node.hasAttribute('data-multiple') === multiple) return;
+    node.textContent = reading;
+    node.toggleAttribute('data-multiple', multiple);
+    const available = Number(node.dataset.availableWidth);
+    if (measureText(reading, multiple ? 16 : 20, 700) > available) {
+      node.setAttribute('textLength', available);
+      node.setAttribute('lengthAdjust', 'spacingAndGlyphs');
+    } else {
+      node.removeAttribute('textLength');
+      node.removeAttribute('lengthAdjust');
+    }
   }
 
   updateRoofShadows(sun, height) {
@@ -1236,10 +1309,11 @@ class SolarShadeFlowEditor extends HTMLElement {
               solarCapacityWatts(activeObject) === null ? '' : solarCapacityWatts(activeObject) / 1000,
               'number', 'min="0" step="any" placeholder="Optional"')}
           </div>` : ''}
+        ${activeObject.kind === 'bus' ? '<p class="wide hint">The badge shows outgoing power from connected flows.</p>' : `
         <div class="wide object-fields">
           ${entity('Reading entity', 'entity', activeObject.entity, 'power')}
           ${activeObject.kind === 'battery' ? entity('Charge level entity', 'secondary_entity', activeObject.secondary_entity, 'charge') : ''}
-        </div>`}` : activeFlow ? `
+        </div>`}`}` : activeFlow ? `
       <div class="wide flow-fields">${endpoint('From', 'from')}${endpoint('To', 'to')}</div>
       <div class="wide">${entity('Power entity', 'entity', activeFlow.entity, 'flow')}</div>
       <div class="wide flow-fields">
