@@ -46,6 +46,19 @@ const flowPatterns = {
 };
 const flowPattern = flow => Object.hasOwn(flowPatterns, flow.pattern) ? flow.pattern : 'default';
 const flowColor = flow => /^#[0-9a-f]{6}$/i.test(flow.color) ? flow.color : defaultFlowColor;
+const flowGlowOptions = { none: 'None', path: 'Entire path', dots: 'Moving dots' };
+const flowGlow = flow => flow.glow === true ? 'path'
+  : Object.hasOwn(flowGlowOptions, flow.glow) ? flow.glow : 'none';
+const minFlowSpeed = 0.25;
+const maxFlowSpeed = 4;
+function flowSpeed(config) {
+  const speed = Number(config.flow_speed);
+  return Number.isFinite(speed) && speed > 0 ? clamp(speed, minFlowSpeed, maxFlowSpeed) : 1;
+}
+function solarCapacityWatts(object) {
+  const watts = Number(object.rated_dc_watts);
+  return object.kind === 'solar' && Number.isFinite(watts) && watts > 0 ? watts : null;
+}
 const entityPageSize = 30;
 const arrayRect = (object, sceneHeight) =>
   `x="${object.x * 10 - object.size_x * 5}" y="${(object.y - object.size_y / 2) * sceneHeight / 100}"
@@ -152,10 +165,11 @@ function flowMarkup(path, flow, index, label) {
   const pattern = flowPattern(flow);
   const color = flowColor(flow);
   const customColor = flow.color === color;
-  return `<g class="flow" data-flow-track="${index}" data-pattern="${pattern}"
+  const glow = flowGlow(flow);
+  return `<g class="flow" data-flow-track="${index}" data-pattern="${pattern}" data-glow="${glow}"
     ${flow.animate === false ? 'data-stationary' : ''}
     style="--flow-color:${color};--flow-base-color:${customColor ? color : '#91a9b8'};--flow-dashes:${flowPatterns[pattern].dash}">
-    ${flow.glow === true ? `<path class="flow-glow flow-glow-wide" d="${path}"/><path class="flow-glow" d="${path}"/>` : ''}
+    ${glow === 'path' ? `<path class="flow-glow flow-glow-wide" d="${path}"/><path class="flow-glow" d="${path}"/>` : ''}
     <path class="flow-base" d="${path}"/><path class="flow-pulse" data-flow="${index}" d="${path}"/>
     ${label ? `<path class="flow-info-hit" d="${path}" data-flow-info="${index}" role="button"
       tabindex="0" aria-label="${escape(label)}" aria-expanded="false" aria-controls="flow-details"/>` : ''}
@@ -744,6 +758,8 @@ class SolarShadeFlowCard extends HTMLElement {
       .flow[data-pattern="dotted"] .flow-base,.flow[data-pattern="dashed"] .flow-base{stroke-dasharray:var(--flow-dashes)}
       .flow-pulse{stroke:var(--flow-color);stroke-width:4;stroke-dasharray:var(--flow-dashes);opacity:0}
       .flow[data-active] .flow-pulse{opacity:.86}
+      .flow[data-active][data-glow="dots"]:not([data-stationary]) .flow-pulse{
+        filter:drop-shadow(0 0 2px var(--flow-color)) drop-shadow(0 0 4px var(--flow-color))}
       .flow[data-pattern="solid"][data-active] .flow-base{stroke:var(--flow-color);stroke-opacity:.86}
       .flow[data-pattern="solid"] .flow-pulse{stroke:white;stroke-width:2.5}
       .flow[data-stationary][data-pattern="solid"] .flow-pulse{display:none}
@@ -961,8 +977,12 @@ class SolarShadeFlowCard extends HTMLElement {
         `${reading.state} ${reading.attributes?.unit_of_measurement ?? ''}`.trim();
       const watts = powerInWatts(state);
       const primary = watts === null ? state && format(state) : formatPower(watts);
-      const reading = [primary, extra && format(extra)].filter(Boolean).join(' · ') || '—';
-      const multiple = Boolean(state && extra);
+      const capacity = solarCapacityWatts(object);
+      const outputPercent = capacity !== null && watts !== null ? watts / capacity * 100 : null;
+      const parts = [primary, extra && format(extra),
+        Number.isFinite(outputPercent) ? `${labels.format(outputPercent)}%` : null].filter(Boolean);
+      const reading = parts.join(' · ') || '—';
+      const multiple = parts.length > 1;
       if (node.textContent === reading && node.hasAttribute('data-multiple') === multiple) return;
       node.textContent = reading;
       node.toggleAttribute('data-multiple', multiple);
@@ -976,6 +996,7 @@ class SolarShadeFlowCard extends HTMLElement {
       }
     });
     const minimum = minimumFlowWatts(this.config);
+    const speed = flowSpeed(this.config);
     this.flowTracks.forEach(track => {
       const index = Number(track.dataset.flowTrack);
       const flow = this.config.flows[index];
@@ -997,7 +1018,7 @@ class SolarShadeFlowCard extends HTMLElement {
         animation.effect.updateTiming({ direction });
         animation.currentTime = 1000 - phase;
       }
-      const rate = clamp(Math.abs(watts) / 900, 0.12, 8);
+      const rate = clamp(Math.abs(watts) / 900, 0.12, 8) * speed;
       if (animation.playbackRate !== rate) animation.updatePlaybackRate(rate);
       if (animation.playState !== 'running') animation.play();
     });
@@ -1211,6 +1232,9 @@ class SolarShadeFlowEditor extends HTMLElement {
           <div class="wide object-fields">
             ${layoutInput('Array width', 'size_x', .01)}
             ${layoutInput('Array height', 'size_y', .01)}
+            ${input('Rated capacity (kW)', 'rated_dc_watts',
+              solarCapacityWatts(activeObject) === null ? '' : solarCapacityWatts(activeObject) / 1000,
+              'number', 'min="0" step="any" placeholder="Optional"')}
           </div>` : ''}
         <div class="wide object-fields">
           ${entity('Reading entity', 'entity', activeObject.entity, 'power')}
@@ -1227,7 +1251,8 @@ class SolarShadeFlowEditor extends HTMLElement {
         <label>Line pattern<select data-key="pattern">${Object.entries(flowPatterns)
           .map(([key, style]) => option(key, style.label, flowPattern(activeFlow))).join('')}</select></label>
         <label class="check"><input data-key="animate" type="checkbox"${activeFlow.animate === false ? '' : ' checked'}>Animate flow</label>
-        <label class="check"><input data-key="glow" type="checkbox"${activeFlow.glow === true ? ' checked' : ''}>Show glow</label>
+        <label>Glow<select data-key="glow">${Object.entries(flowGlowOptions)
+          .map(([key, title]) => option(key, title, flowGlow(activeFlow))).join('')}</select></label>
         <button data-action="reset-flow-color"${activeFlow.color ? '' : ' disabled'}>Reset line colour</button>
       </div>
       <div class="wide flow-actions">
@@ -1373,7 +1398,10 @@ class SolarShadeFlowEditor extends HTMLElement {
     </fieldset>`}
     <fieldset><legend>Flow display</legend>
       ${input('Minimum flow power (W)', 'minimum_flow_w', minimumFlowWatts(config), 'number', 'min="0" step="any" required')}
+      ${input('Animation speed (×)', 'flow_speed', flowSpeed(config), 'number',
+        `min="${minFlowSpeed}" max="${maxFlowSpeed}" step="any" required`)}
       <p class="wide hint">Flows below this power are dimmed in either direction. Enter 0 to highlight any nonzero flow.</p>
+      <p class="wide hint">Animation speed scales all moving flows. Use 1 for the default speed.</p>
     </fieldset>
     <fieldset><legend>Cloud response</legend>
       <label class="check wide"><input data-key="cloud-enabled" type="checkbox"${config.cloud?.enabled ? ' checked' : ''}>Adjust tint and shadow softness</label>
@@ -2092,7 +2120,15 @@ class SolarShadeFlowEditor extends HTMLElement {
       this.emit();
       return;
     }
-    const target = ['image', 'aspect', 'width_m', 'north', 'show_north', 'length_units', 'minimum_flow_w'].includes(key)
+    if (key === 'rated_dc_watts' && active?.kind === 'solar') {
+      const watts = Number(field.value) * 1000;
+      if (Number.isFinite(watts) && watts > 0) active.rated_dc_watts = watts;
+      else delete active.rated_dc_watts;
+      this.render();
+      this.emit();
+      return;
+    }
+    const target = ['image', 'aspect', 'width_m', 'north', 'show_north', 'length_units', 'minimum_flow_w', 'flow_speed'].includes(key)
       ? this.config : active;
     if (!target || (field.type === 'number' && field.value === '')) return;
     if ((key === 'from' && field.value === target.to) || (key === 'to' && field.value === target.from)) {
