@@ -92,7 +92,7 @@ The card normally uses the entities assigned to Solar array objects. In the code
 
 Cards project shadows onto a flat plane until you add a roof section. In the visual editor, choose **Set up roof shape**, then **Add roof section** and click two opposite corners. For an angled roof, drag the circular arrow on the selected section to turn it.
 
-Choose **Level**, **Single slope**, **Gable**, or **Hip**, and select a pitch for sloped roofs. Drag a section to move it or pull a corner to resize it. On a gable, choose the ridge direction and drag the white ridge handle sideways if the ridge is off-centre. Ridge direction stays fixed when resizing by default. Enable **Auto-align ridge to longer side** to have it follow the section’s proportions. Moving it keeps the ridge and eave heights fixed and changes the pitch of both faces. On a single slope, choose the high edge. The highlighted edge helps orient these choices.
+Choose **Level**, **Single slope**, **Gable**, or **Hip**, and select a pitch for sloped roofs. Drag a section to move it or pull a corner to resize it. On a gable, choose the ridge direction and drag the white ridge handle sideways if the ridge is off-centre. New gables start with **Auto-align ridge to longer side** on. Turn it off to keep the current ridge direction fixed while resizing. Moving it keeps the ridge and eave heights fixed and changes the pitch of both faces. On a single slope, choose the high edge. The highlighted edge helps orient these choices.
 
 Overlap two gables where they cross. The card keeps the uppermost faces and draws the join as a dashed line in the editor. Use **Exact measurements** to enter a pitch or an eave height relative to the lowest section. The card reuses the image scale and north direction.
 
