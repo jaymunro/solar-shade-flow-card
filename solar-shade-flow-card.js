@@ -335,6 +335,23 @@ function constrainRoofDrag(before, after, scene) {
   return before.map((point, index) => alongRoof(point, roofVector(point, after[index]), clamp(fraction, 0, 1)));
 }
 
+const roofCentre = frame => frame.fromLocal([frame.width / 2, frame.height / 2]);
+
+const roofConfigPoints = (corners, scene) => corners.slice(0, 3)
+  .map(([x, y]) => [clamp(x / scene.width, 0, 1), clamp(y / scene.height, 0, 1)]);
+
+function rotateRoof(section, frame, scene, angle) {
+  const centre = roofCentre(frame);
+  const cos = Math.cos(angle), sin = Math.sin(angle);
+  const corners = frame.points.map(point => {
+    const [x, y] = roofVector(centre, point);
+    return [centre[0] + x * cos - y * sin, centre[1] + x * sin + y * cos];
+  });
+  const [left, top, right, bottom] = roofBounds(corners);
+  if (left < -1e-6 || top < -1e-6 || right > scene.width + 1e-6 || bottom > scene.height + 1e-6) return null;
+  return { ...section, points: roofConfigPoints(corners, scene) };
+}
+
 function changeRoofGeometry(section, frame, scene, handle, delta) {
   if (handle === 'ridge') {
     const axis = frame.ridgeAlongFirst ? frame.v : frame.u;
@@ -354,9 +371,7 @@ function changeRoofGeometry(section, frame, scene, handle, delta) {
     const y1 = yHigh ? Math.max(frame.height + changeY, 8) : frame.height;
     corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(frame.fromLocal);
   }
-  const points = constrainRoofDrag(frame.points, corners, scene).slice(0, 3)
-    .map(([x, y]) => [clamp(x / scene.width, 0, 1), clamp(y / scene.height, 0, 1)]);
-  return { ...section, points };
+  return { ...section, points: roofConfigPoints(constrainRoofDrag(frame.points, corners, scene), scene) };
 }
 
 function roofHeight(sections, point) {
@@ -1116,9 +1131,8 @@ class SolarShadeFlowEditor extends HTMLElement {
     const pointCount = calibration?.points.length ?? 0;
     const scalePrompt = ['Click the first point on the photo.', 'Click the second point on the photo.',
       'Enter the real distance between the two points.'][pointCount];
-    const roofPrompt = this.roofDraft && (this.roofMessage || (this.roofDraft.rotated
-      ? ['Click one end of a roof edge.', 'Click the other end of that edge.', 'Click the opposite roof edge.']
-      : ['Click one corner of the roof section.', 'Click the diagonally opposite corner.'])[this.roofDraft.points.length]);
+    const roofPrompt = this.roofDraft && (this.roofMessage ||
+      ['Click one corner of the roof section.', 'Click the diagonally opposite corner.'][this.roofDraft.points.length]);
     const draft = this.draft;
     const nodeOptions = (current, exclude = '') => nodes
       .filter(node => node.id !== exclude)
@@ -1240,6 +1254,9 @@ class SolarShadeFlowEditor extends HTMLElement {
       .handles .roof-corner[data-roof-handle="1"],.handles .roof-corner[data-roof-handle="3"]{cursor:nesw-resize}
       .handles .roof-ridge{fill:#fff;cursor:ew-resize}
       .handles .roof-ridge[data-vertical]{cursor:ns-resize}
+      .handles .roof-rotate{fill:#a5dff2;cursor:grab;touch-action:none}
+      .handles .roof-rotate:active{cursor:grabbing}
+      .handles .roof-rotate text{fill:#132433;font:700 18px system-ui;text-anchor:middle;pointer-events:none}
       .handles [data-roof-handle]:focus-visible{outline:none}
       .handles [data-roof-handle]:focus-visible .roof-handle-mark{stroke:white}
       .scene-prompt{position:absolute;inset-block-start:8px;inset-inline-start:8px;margin:0;
@@ -1554,13 +1571,9 @@ class SolarShadeFlowEditor extends HTMLElement {
     const factor = imperial ? feetInMetres : 1;
     return `<fieldset aria-label="Roof shape setup">
       <legend>Roof shape</legend>
-      <p class="wide hint">Drag a section to move it, a corner to resize it, or the white handle to move a gable ridge.
-        Overlap gables to form a valley.</p>
-      ${draft ? `<button data-action="roof-cancel">Cancel placement</button>` : `<div class="wide photo-actions">
-        <button data-action="roof-new">Add roof section</button>
-        <button data-action="roof-rotate">Draw a rotated section</button>
-        ${current ? '<button data-action="roof-redraw">Redraw selected section</button>' : ''}
-      </div>`}
+      <p class="wide hint">Drag the section to move it, a corner to resize it, or the circular arrow to rotate it.
+        Drag the white handle to move a gable ridge. Overlap gables to form a valley.</p>
+      <button class="wide" data-action="${draft ? 'roof-cancel' : 'roof-new'}">${draft ? 'Cancel placement' : 'Add roof section'}</button>
       ${sections.length && !draft ? `<label class="wide">Roof section<select data-roof-field="selection">
         ${sections.map((section, index) => option(String(index),
           section.label || 'Roof section ' + (index + 1), String(this.roofIndex))).join('')}
@@ -1618,11 +1631,7 @@ class SolarShadeFlowEditor extends HTMLElement {
       sections.splice(this.roofIndex, 1);
       this.roofIndex = Math.max(0, Math.min(this.roofIndex, sections.length - 1));
       changed = true;
-    } else {
-      const index = action === 'roof-redraw' ? this.roofIndex : sections.length;
-      const rotated = action === 'roof-rotate' || Boolean(sections[index]?.rotated);
-      this.roofDraft = { index, rotated, points: [] };
-    }
+    } else if (action === 'roof-new') this.roofDraft = { points: [] };
     this.render();
     if (this.roofDraft) this.shadowRoot.querySelector('.scene').scrollIntoView({ block: 'center' });
     if (changed) this.emit();
@@ -1657,55 +1666,51 @@ class SolarShadeFlowEditor extends HTMLElement {
     if (width <= 0 || height <= 0) return;
     const draft = this.roofDraft;
     const point = [clamp((event.clientX - left) / width, 0, 1), clamp((event.clientY - top) / height, 0, 1)];
-    const points = [...draft.points, point];
     const scene = sceneSize(this.config);
-    if (points.length === 2 && draft.rotated &&
-      Math.hypot(...roofVector(roofPoint(points[0], scene), roofPoint(points[1], scene))) < 5) {
-      this.roofMessage = 'Choose a point farther from the first end of the edge.';
-      this.render();
-      return;
-    }
-    if (points.length < (draft.rotated ? 3 : 2)) {
-      draft.points = points;
+    if (!draft.points.length) {
+      draft.points.push(point);
       this.roofMessage = '';
       this.render();
       return;
     }
-    if (!draft.rotated) {
-      const [x, y] = points[0];
-      const [a, b] = points[1];
-      points.splice(0, 2, [Math.min(x, a), Math.min(y, b)], [Math.max(x, a), Math.min(y, b)], [Math.max(x, a), Math.max(y, b)]);
-    }
+    const [a, b] = draft.points[0];
+    const [x, y] = point;
+    const leftX = Math.min(a, x), topY = Math.min(b, y), rightX = Math.max(a, x), bottomY = Math.max(b, y);
+    const points = [[leftX, topY], [rightX, topY], [rightX, bottomY]];
     const sections = this.config.roof_sections;
-    const section = { kind: 'gable', pitch: 30, ...sections[draft.index], points, rotated: draft.rotated };
-    const frame = roofFrame(section, scene);
-    if (!frame || frame.boundary.map(frame.fromLocal).some(([x, y]) =>
-      x < -1 || x > scene.width + 1 || y < -1 || y > scene.height + 1)) {
-      this.roofMessage = 'Choose a wider section that fits inside the photo.';
+    const section = { kind: 'gable', pitch: 30, points };
+    if (!roofFrame(section, scene)) {
+      this.roofMessage = 'Choose a corner farther from the first point.';
       this.render();
       return;
     }
-    sections[draft.index] = section;
-    this.roofIndex = draft.index;
+    this.roofIndex = sections.length;
+    sections.push(section);
     this.roofDraft = null;
     this.roofMessage = '';
     this.render();
     this.emit();
   }
 
-  roofHandles(section) {
+  roofHandles(section, scene) {
     const handle = ([x, y], key, label, kind, vertical = false) => `<g class="${kind}" data-roof-handle="${key}"
       data-roof-section="${section.index}" ${vertical ? 'data-vertical' : ''} tabindex="0" role="button" aria-label="${label}">
       <circle class="roof-handle-hit" cx="${x}" cy="${y}" r="11"/>
-      <circle class="roof-handle-mark" cx="${x}" cy="${y}" r="8"/>
+      <circle class="roof-handle-mark" cx="${x}" cy="${y}" r="${key === 'rotate' ? 12 : 8}"/>
+      ${key === 'rotate' ? `<text x="${x}" y="${y + 6}" aria-hidden="true">↻</text>` : ''}
     </g>`;
     const corners = section.points.map((point, index) =>
       handle(point, index, 'Resize roof section from corner ' + (index + 1), 'roof-corner')).join('');
-    if (!section.ridge) return corners;
+    const { width, height, fromLocal } = section;
+    const rotationPoint = [[width / 2, -30], [width / 2, height + 30], [-30, height / 2], [width + 30, height / 2]]
+      .map(fromLocal).find(([x, y]) => x >= 16 && x <= scene.width - 16 && y >= 16 && y <= scene.height - 16)
+      ?? fromLocal([width / 2, Math.min(30, height / 4)]);
+    const rotation = handle(rotationPoint, 'rotate', 'Rotate roof section', 'roof-rotate');
+    if (!section.ridge) return corners + rotation;
     const [start, end] = section.ridge;
     const axis = section.ridgeAlongFirst ? section.v : section.u;
     const midpoint = alongRoof(start, roofVector(start, end), .5);
-    return corners + handle(midpoint, 'ridge', 'Move gable ridge', 'roof-ridge', Math.abs(axis[1]) > Math.abs(axis[0]));
+    return corners + handle(midpoint, 'ridge', 'Move gable ridge', 'roof-ridge', Math.abs(axis[1]) > Math.abs(axis[0])) + rotation;
   }
 
   startRoofDrag(event) {
@@ -1728,7 +1733,17 @@ class SolarShadeFlowEditor extends HTMLElement {
     if (!box.width || !box.height) return;
     const scene = sceneSize(this.config);
     const delta = [clientDelta[0] * scene.width / box.width, clientDelta[1] * scene.height / box.height];
-    this.config.roof_sections[drag.index] = changeRoofGeometry(drag.section, drag.frame, scene, drag.handle, delta);
+    let next;
+    if (drag.handle === 'rotate') {
+      const [x, y] = roofCentre(drag.frame);
+      const start = [(drag.client[0] - box.left) * scene.width / box.width - x,
+        (drag.client[1] - box.top) * scene.height / box.height - y];
+      const finish = alongRoof(start, delta, 1);
+      const angle = Math.atan2(finish[1], finish[0]) - Math.atan2(start[1], start[0]);
+      next = rotateRoof(drag.section, drag.frame, scene, angle);
+    } else next = changeRoofGeometry(drag.section, drag.frame, scene, drag.handle, delta);
+    if (!next) return;
+    this.config.roof_sections[drag.index] = next;
     drag.moved = true;
     if (drag.animation) return;
     drag.animation = requestAnimationFrame(() => {
@@ -1754,10 +1769,14 @@ class SolarShadeFlowEditor extends HTMLElement {
     const { roofHandle: handle, roofSection } = target.dataset;
     const index = Number(roofSection);
     const frame = this.preview.roofSections.find(section => section.index === index);
-    if (!frame) return;
+    if (!frame || (handle === 'rotate' && !delta[0])) return;
     event.preventDefault();
-    this.config.roof_sections[index] = changeRoofGeometry(this.config.roof_sections[index], frame,
-      sceneSize(this.config), handle, delta);
+    const section = this.config.roof_sections[index];
+    const scene = sceneSize(this.config);
+    const next = handle === 'rotate' ? rotateRoof(section, frame, scene, radians(Math.sign(delta[0]) * 5))
+      : changeRoofGeometry(section, frame, scene, handle, delta);
+    if (!next) return;
+    this.config.roof_sections[index] = next;
     this.render();
     this.shadowRoot.querySelector(`[data-roof-handle="${handle}"][data-roof-section="${index}"]`)?.focus();
     this.emit();
@@ -1787,7 +1806,7 @@ class SolarShadeFlowEditor extends HTMLElement {
       const outlines = sections.map(section => `<polygon class="roof-footprint"
         ${section === selected ? 'data-selected' : ''} points="${roofPoints(section.points)}"/>`).join('');
       const selectedEdge = selected ? `<polyline class="roof-first-edge" points="${roofPoints(selected.points.slice(0, 2))}"/>` : '';
-      const handles = selected && !this.roofDraft ? this.roofHandles(selected) : '';
+      const handles = selected && !this.roofDraft ? this.roofHandles(selected, scene) : '';
       overlay.innerHTML = background + facesMarkup + seams + outlines + selectedEdge + handles +
         (this.roofDraft?.points ?? []).map(point => {
         const [x, y] = roofPoint(point, scene);
