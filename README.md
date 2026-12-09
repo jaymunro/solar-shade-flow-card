@@ -90,7 +90,7 @@ The card normally uses the entities assigned to Solar array objects. In the code
 
 ## Shadow model
 
-Cards project shadows onto a flat plane until you add a roof section. In the visual editor, choose **Set up roof shape**, then **Add roof section** and click two opposite corners. For an angled roof, choose **Draw a rotated section**, click the two ends of one edge, then click the opposite edge.
+Cards project shadows onto a flat plane until you add a roof section. In the visual editor, choose **Set up roof shape**, then **Add roof section** and click two opposite corners. For an angled roof, drag the circular arrow on the selected section to turn it.
 
 Choose **Level**, **Single slope**, **Gable**, or **Hip**, and select a pitch for sloped roofs. Drag a section to move it or pull a corner to resize it. On a gable, choose the ridge direction and drag the white ridge handle sideways if the ridge is off-centre. Moving it keeps the ridge and eave heights fixed and changes the pitch of both faces. On a single slope, choose the high edge. The highlighted edge helps orient these choices.
 
