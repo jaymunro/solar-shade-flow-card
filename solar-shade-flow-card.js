@@ -202,6 +202,11 @@ function cutRoofPolygon(points, distance) {
   });
 }
 
+function roofRidgeDirection(section, frame) {
+  if (!section.auto_ridge && (section.ridge === 'first' || section.ridge === 'across')) return section.ridge;
+  return frame && frame.height > frame.width ? 'across' : 'first';
+}
+
 function roofSections(config, scene) {
   const scale = scene.width / Math.max(1, Number(config.width_m) || 20);
   return (Array.isArray(config.roof_sections) ? config.roof_sections : []).flatMap((section, index) => {
@@ -216,7 +221,7 @@ function roofSections(config, scene) {
       [0, slope, 0], [0, -slope, height * slope],
       [slope, 0, 0], [-slope, 0, width * slope],
     ];
-    const ridgeAlongFirst = section.ridge === 'first' || (section.ridge !== 'across' && width >= height);
+    const ridgeAlongFirst = roofRidgeDirection(section, frame) === 'first';
     const run = ridgeAlongFirst ? height : width;
     const ridgeFraction = clamp(Number(section.ridge_position) || .5, .1, .9);
     const ridgeHeight = slope * run / 2;
@@ -1094,6 +1099,12 @@ class SolarShadeFlowEditor extends HTMLElement {
       roof_sections: Array.isArray(config.roof_sections) ? structuredClone(config.roof_sections) : [],
       scale_calibrated: config.scale_calibrated ?? (Number.isFinite(Number(config.width_m)) && Number(config.width_m) > 0),
     };
+    const scene = sceneSize(this.config);
+    for (const section of this.config.roof_sections) {
+      if (section?.kind === 'gable' && !section.auto_ridge && section.ridge !== 'first' && section.ridge !== 'across') {
+        section.ridge = roofRidgeDirection(section, roofFrame(section, scene));
+      }
+    }
     this.render();
   }
 
@@ -1566,6 +1577,7 @@ class SolarShadeFlowEditor extends HTMLElement {
   roofControls() {
     const sections = this.config.roof_sections;
     const current = sections[this.roofIndex];
+    const ridge = current && roofRidgeDirection(current, roofFrame(current, sceneSize(this.config)));
     const draft = this.roofDraft;
     const imperial = this.usesImperialLengths();
     const factor = imperial ? feetInMetres : 1;
@@ -1588,10 +1600,11 @@ class SolarShadeFlowEditor extends HTMLElement {
           ${option('45', 'Steep (45°)', String(current.pitch))}
           ${option('custom', 'Custom pitch', [15, 30, 45].includes(current.pitch) ? '' : 'custom')}
         </select></label>` : ''}
-        ${current.kind === 'gable' ? `<label>Ridge direction<select data-roof-field="ridge">
-          ${option('auto', 'Along the longer side', current.ridge || 'auto')}
-          ${option('first', 'Along the highlighted edge', current.ridge)}
-          ${option('across', 'Across the highlighted edge', current.ridge)}
+        ${current.kind === 'gable' ? `<label class="check"><input type="checkbox" data-roof-field="auto_ridge"
+          ${current.auto_ridge ? 'checked' : ''}>Auto-align ridge to longer side</label>
+        <label>Ridge direction<select data-roof-field="ridge" ${current.auto_ridge ? 'disabled' : ''}>
+          ${option('first', 'Along the highlighted edge', ridge)}
+          ${option('across', 'Across the highlighted edge', ridge)}
         </select></label>
         <button data-action="roof-centre-ridge"${(current.ridge_position ?? .5) === .5 ? ' disabled' : ''}>Centre ridge</button>` : ''}
         ${current.kind === 'shed' ? `<label>High edge<select data-roof-field="high">
@@ -1656,7 +1669,14 @@ class SolarShadeFlowEditor extends HTMLElement {
     if (key === 'pitch' || key === 'pitch-exact') section.pitch = Number(field.value);
     else if (key === 'high') section.high = Number(field.value);
     else if (key === 'eave_m') section.eave_m = Number(field.value) * (this.usesImperialLengths() ? feetInMetres : 1);
+    else if (key === 'auto_ridge') {
+      section.ridge = roofRidgeDirection(section, roofFrame(section, sceneSize(this.config)));
+      section.auto_ridge = field.checked;
+    }
     else section[key] = field.value;
+    if (key === 'kind' && section.kind === 'gable' && !section.auto_ridge) {
+      section.ridge = roofRidgeDirection(section, roofFrame(section, sceneSize(this.config)));
+    }
     this.render();
     this.emit();
   }
@@ -1679,11 +1699,13 @@ class SolarShadeFlowEditor extends HTMLElement {
     const points = [[leftX, topY], [rightX, topY], [rightX, bottomY]];
     const sections = this.config.roof_sections;
     const section = { kind: 'gable', pitch: 30, points };
-    if (!roofFrame(section, scene)) {
+    const frame = roofFrame(section, scene);
+    if (!frame) {
       this.roofMessage = 'Choose a corner farther from the first point.';
       this.render();
       return;
     }
+    section.ridge = roofRidgeDirection(section, frame);
     this.roofIndex = sections.length;
     sections.push(section);
     this.roofDraft = null;
