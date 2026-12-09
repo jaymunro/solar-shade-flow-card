@@ -1698,7 +1698,7 @@ class SolarShadeFlowEditor extends HTMLElement {
     const leftX = Math.min(a, x), topY = Math.min(b, y), rightX = Math.max(a, x), bottomY = Math.max(b, y);
     const points = [[leftX, topY], [rightX, topY], [rightX, bottomY]];
     const sections = this.config.roof_sections;
-    const section = { kind: 'gable', pitch: 30, points };
+    const section = { kind: 'gable', pitch: 30, auto_ridge: true, points };
     const frame = roofFrame(section, scene);
     if (!frame) {
       this.roofMessage = 'Choose a corner farther from the first point.';
