@@ -1292,7 +1292,9 @@ class SolarShadeFlowEditor extends HTMLElement {
       .hint{margin:0;color:var(--secondary-text-color,#c3d1d5);font-size:13px}
       .error{color:var(--error-color,#ff9c9e)}
       .shadow-preview{margin-block-start:0}
-      .roof-toolbar{display:flex;justify-content:flex-end;margin:0 0 12px}
+      .roof-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;margin:0 0 12px}
+      .roof-toolbar .hint{flex:1 1 10rem;min-width:0}
+      .roof-toolbar button{margin-inline-start:auto}
       .roof-toolbar button[aria-expanded="true"]{background:color-mix(in srgb,currentColor 14%,var(--editor-surface))}
       .preview-options{display:flex;flex-wrap:wrap;align-items:end;gap:10px}
       .preview-date{flex:1 1 9rem}
@@ -1317,7 +1319,8 @@ class SolarShadeFlowEditor extends HTMLElement {
       <p class="wide hint">Live shadows use Home Assistant’s Sun entity. The preview uses the Home Assistant location and your device’s time zone.</p>
     </fieldset>
     <div class="roof-toolbar">
-      <button type="button" data-action="roof-edit" aria-expanded="${this.roofEditing}">${this.roofEditing ? 'Finish roof setup' : 'Set up roof shape'}</button>
+      <p class="hint" id="roof-setup-hint">Set roof pitch for more accurate shadows.</p>
+      <button type="button" data-action="roof-edit" aria-expanded="${this.roofEditing}" aria-describedby="roof-setup-hint">${this.roofEditing ? 'Finish roof setup' : 'Set up roof shape'}</button>
     </div>
     ${this.roofEditing ? this.roofControls() : ''}
     <div class="scene"><${cardType} data-editor-preview></${cardType}>
