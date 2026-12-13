@@ -7,9 +7,9 @@ A Home Assistant dashboard card for drawing your own energy flow diagram on a ba
 ![Ricton House test card showing live solar output, rated-capacity percentages, and the Power bus](ricton-card.webp)
 
 <details>
-<summary>Watch live power flows (6 seconds)</summary>
+<summary>Watch live power flows at Ricton House</summary>
 
-![Live solar, battery, house and grid power flows over an illustrated Christchurch roof.](live-flows.webp)
+![Animated solar, battery, house and grid power flows with solar capacity percentages and the Power bus.](ricton-live-flows.webp)
 
 </details>
 
