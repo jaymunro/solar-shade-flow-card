@@ -28,8 +28,8 @@ Set a date and move the time slider to preview shadows, or choose **Live sun** t
 
 ## Install with Marketplace or HACS
 
-1. In **Settings → Marketplace**, open **Custom repositories** from the menu and add `https://github.com/jaymunro/solar-shade-flow-card` as a **Dashboard** repository. On installations using HACS, open **HACS → Custom repositories** and use the same URL and category.
-2. Open **Solar Shade & Flow Card** in Marketplace or HACS and download it. If you already installed it manually, remove the old `/local/solar-shade-flow-card.js` resource entry so Home Assistant loads one copy. Your saved cards use the same card type.
+1. Search for **Solar Shade & Flow Card** in **Settings → Marketplace**, or in **HACS** on installations that use it. If it isn’t listed yet, open **Custom repositories** and add `https://github.com/jaymunro/solar-shade-flow-card` as a **Dashboard** repository.
+2. Open **Solar Shade & Flow Card** and download it. If you already installed it manually, remove the old `/local/solar-shade-flow-card.js` resource entry so Home Assistant loads one copy. Your saved cards use the same card type.
 3. Refresh Home Assistant. Edit your dashboard and choose **Add card → Solar Shade & Flow Card**.
 
 ## Manual installation

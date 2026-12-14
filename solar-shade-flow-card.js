@@ -24,7 +24,9 @@ const escape = value => String(value ?? '').replace(/[&<>"']/g,
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
 const radians = degrees => degrees * Math.PI / 180;
 const degrees = value => value * 180 / Math.PI;
-const id = () => crypto.randomUUID();
+// getRandomValues is available when Home Assistant is served over plain HTTP.
+const id = () => Array.from(crypto.getRandomValues(new Uint8Array(16)),
+  byte => byte.toString(16).padStart(2, '0')).join('');
 const labels = new Intl.NumberFormat(undefined, { maximumFractionDigits: 1 });
 const powerLabels = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
 const imageAspect = config => clamp(Number(config.aspect) || defaults.aspect, 0.5, 5);
